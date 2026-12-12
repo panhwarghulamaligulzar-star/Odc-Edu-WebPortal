@@ -126,6 +126,27 @@ const AdmissionSchema = new mongoose.Schema(
       trim: true,
     },
 
+    parentWhatsAppNumber: {
+      type: String,
+      trim: true,
+    },
+
+    parentWhatsAppOptIn: {
+      type: Boolean,
+      default: false,
+    },
+
+    parentWhatsAppOptInAt: {
+      type: Date,
+      default: null,
+    },
+
+    parentWhatsAppOptInBy: {
+      type: String,
+      ref: "User",
+      default: null,
+    },
+
     emailAddress: {
       type: String,
       lowercase: true,

@@ -291,5 +291,6 @@ const FeeStructureSchema = new mongoose.Schema(
 
 // Keep lookup index for speed, but allow repeated course enrollments per student.
 FeeStructureSchema.index({ student: 1, course: 1 });
+FeeStructureSchema.index({ "installments.dueDate": 1, feeStatus: 1 });
 
 export default mongoose.model("FeeStructure", FeeStructureSchema);

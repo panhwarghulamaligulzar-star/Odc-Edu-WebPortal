@@ -1,5 +1,6 @@
 import {
   Award,
+  BellRing,
   BookOpen,
   ClipboardList,
   CalendarCheck,
@@ -22,6 +23,7 @@ export const RBAC_MODULES = [
   "accounting",
   "certifications",
   "announcements",
+  "notifications",
 ];
 
 export const RBAC_ACTIONS = [
@@ -127,6 +129,12 @@ export const DASHBOARD_MODULE_LINKS = [
     label: "Announcements",
     path: "/dashboard/announcements",
     icon: Megaphone,
+  },
+  {
+    key: "notifications",
+    label: "Notifications",
+    path: "/dashboard/notifications",
+    icon: BellRing,
   },
   {
     key: "super-admin",

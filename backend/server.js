@@ -24,7 +24,9 @@ import appSettingsRoutes from "./app/routes/appSettingsRoutes.js";
 import employeeRoutes from "./app/routes/employeeRoute.js";
 import testStudioRoutes from "./app/routes/testStudioRoute.js";
 import databaseBackupRoutes from "./app/routes/databaseBackupRoutes.js";
+import notificationRoutes from "./app/routes/notificationRoute.js";
 import { startTestStudioScheduler } from "./app/jobs/testStudioScheduler.js";
+import { startNotificationScheduler } from "./app/jobs/notificationScheduler.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -114,6 +116,7 @@ app.use("/settings", appSettingsRoutes);
 app.use("/employees", employeeRoutes);
 app.use("/test-studio", testStudioRoutes);
 app.use("/database-backups", databaseBackupRoutes);
+app.use("/notifications", notificationRoutes);
 
 // ===== Serve Static Files (Built Frontend) AFTER API ROUTES =====
 const publicPath = path.join(__dirname, "public");
@@ -142,6 +145,7 @@ if (publicExists) {
       req.path.startsWith("/employees") ||
       req.path.startsWith("/test-studio") ||
       req.path.startsWith("/database-backups") ||
+      req.path.startsWith("/notifications") ||
       req.path.startsWith("/uploads") ||
       req.path.startsWith("/health")
     ) {
@@ -177,4 +181,5 @@ const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
   startTestStudioScheduler();
+  startNotificationScheduler();
 });

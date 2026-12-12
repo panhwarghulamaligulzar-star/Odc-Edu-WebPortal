@@ -8,6 +8,7 @@ export const RBAC_MODULES = [
   "accounting",
   "certifications",
   "announcements",
+  "notifications",
 ];
 
 export const RBAC_ACTIONS = [

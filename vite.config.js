@@ -28,7 +28,7 @@ export default defineConfig(({ mode }) => {
       port: devPort,
       proxy: {
         // Proxy all API requests to backend server
-        "^/(auth|user|student|announcement|course|batch|teacher|employees|test-studio|database-backups|enrollment|fee|health|accounting|attendance|holiday|roles|settings)(/|$)":
+        "^/(auth|user|student|announcement|course|batch|teacher|employees|test-studio|database-backups|enrollment|fee|health|accounting|attendance|holiday|roles|settings|notifications)(/|$)":
           {
             target: backendUrl,
             changeOrigin: true,

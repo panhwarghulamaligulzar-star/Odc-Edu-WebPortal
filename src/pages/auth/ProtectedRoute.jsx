@@ -28,6 +28,7 @@ export default function ProtectedRoute({
     "/dashboard/announcements": "announcements",
     "/dashboard/accounting": "accounting",
     "/dashboard/attendance": "attendance",
+    "/dashboard/notifications": "notifications",
   };
   const employeeModulePath = Object.entries(employeeModulePaths).find(
     ([path]) => location.pathname === path || location.pathname.startsWith(`${path}/`),

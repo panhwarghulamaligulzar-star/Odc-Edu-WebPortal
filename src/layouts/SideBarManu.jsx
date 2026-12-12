@@ -11,6 +11,7 @@ import {
   MdOutlineCategory,
   MdOutlineSecurity,
   MdOutlineTune,
+  MdNotifications,
   MdPayments,
   MdReceipt,
   MdSettings,
@@ -193,6 +194,12 @@ const SideBarManu = () => {
       title: "Finance Monitor",
       path: "/dashboard/super-admin?section=finance",
       icon: MdAccountBalance,
+    },
+    {
+      key: "notifications",
+      title: "Notifications",
+      path: "/dashboard/notifications",
+      icon: MdNotifications,
     },
     {
       key: "database-backups",
@@ -389,6 +396,8 @@ const SideBarManu = () => {
                         ? location.pathname === "/dashboard/test-studio"
                         : item.key === "database-backups"
                         ? location.pathname === "/dashboard/database-backups"
+                          : item.key === "notifications"
+                          ? location.pathname === "/dashboard/notifications"
                         : item.key === "app-settings"
                         ? location.pathname === "/dashboard/app-settings"
                         : location.pathname === "/dashboard/super-admin" &&

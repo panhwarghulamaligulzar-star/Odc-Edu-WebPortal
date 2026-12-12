@@ -55,6 +55,7 @@ import SuperAdmin from "../pages/dashboard/SuperAdmin";
 import DatabaseBackupManagement from "../pages/dashboard/DatabaseBackupManagement";
 import AppSettingsPage from "../pages/dashboard/AppSettingsPage";
 import NoAccess from "../pages/dashboard/NoAccess";
+import Notifications from "../pages/dashboard/Notifications";
 
 function AppRouter() {
   return (
@@ -138,6 +139,7 @@ function AppRouter() {
           <Route path="database-backups" element={<ProtectedRoute superAdminOnly><DatabaseBackupManagement /></ProtectedRoute>} />
           <Route path="app-settings" element={<ProtectedRoute superAdminOnly><AppSettingsPage /></ProtectedRoute>} />
           <Route path="announcements" element={<ProtectedRoute moduleKey="announcements"><Announcement /></ProtectedRoute>} />
+          <Route path="notifications" element={<ProtectedRoute moduleKey="notifications"><Notifications /></ProtectedRoute>} />
           {/* Accounting Module */}
           <Route path="accounting/heads" element={<ProtectedRoute moduleKey="accounting"><HeadsOfAccount /></ProtectedRoute>} />
           <Route path="accounting/banks" element={<ProtectedRoute moduleKey="accounting"><Banks /></ProtectedRoute>} />

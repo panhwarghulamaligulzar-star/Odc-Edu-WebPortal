@@ -53,7 +53,7 @@ const AttendanceSchema = new mongoose.Schema(
 
     method: {
       type: String,
-      enum: ["manual", "qr", "face", "holiday", "excel"],
+      enum: ["manual", "qr", "face", "holiday", "excel", "system"],
       default: "manual",
     },
 

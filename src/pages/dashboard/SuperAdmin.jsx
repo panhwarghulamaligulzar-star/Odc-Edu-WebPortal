@@ -29,6 +29,7 @@ import {
 } from "@ant-design/icons";
 import {
   Award,
+  BellRing,
   BookOpen,
   CalendarCheck,
   ClipboardList,
@@ -78,6 +79,7 @@ const moduleLabels = {
   accounting: "Accounting",
   certifications: "Certifications",
   announcements: "Announcements",
+  notifications: "Notifications",
 };
 const moduleVisuals = {
   dashboard: { icon: LayoutDashboard, accent: "indigo" },
@@ -89,6 +91,7 @@ const moduleVisuals = {
   accounting: { icon: DollarSign, accent: "amber" },
   certifications: { icon: Award, accent: "rose" },
   announcements: { icon: Megaphone, accent: "sky" },
+  notifications: { icon: BellRing, accent: "amber" },
 };
 const moduleAccentClasses = {
   indigo: "border-t-indigo-400 bg-indigo-50/35",
