@@ -302,10 +302,18 @@ const updateUserAccount = async (req, res) => {
       return res.status(404).json({ status: "error", message: "User not found!" });
     }
 
-    const updatedData = {
-      name: req.body.name,
-      email: req.body.email?.trim()?.toLowerCase(),
-    };
+    const isStudentSelfUpdate =
+      user.accountType === "student" && !canViewAll;
+    const updatedData = {};
+
+    if (!isStudentSelfUpdate) {
+      if (Object.prototype.hasOwnProperty.call(req.body, "name")) {
+        updatedData.name = String(req.body.name || "").trim();
+      }
+      if (Object.prototype.hasOwnProperty.call(req.body, "email")) {
+        updatedData.email = normalizeEmail(req.body.email);
+      }
+    }
 
     if (canViewAll && Object.prototype.hasOwnProperty.call(req.body, "roleId")) {
       if (req.body.roleId) {
@@ -353,32 +361,34 @@ const updateUserAccount = async (req, res) => {
       updatedData.password = isSamePassword
         ? user.password
         : await bcrypt.hash(req.body.password, await bcrypt.genSalt(10));
-      if (!canViewAll && user.accountType === "student") {
-        updatedData["studentPortal.initialPassword"] = "";
+      if (user.accountType === "student") {
+        updatedData["studentPortal.initialPassword"] = String(req.body.password);
       }
     }
 
-    const detailFields = ["phone", "city", "address", "age", "gender", "education"];
-    const nextDetails = {
-      ...(user.details?.toObject ? user.details.toObject() : user.details || {}),
-    };
-    let hasDetailUpdate = false;
-    detailFields.forEach((field) => {
-      if (Object.prototype.hasOwnProperty.call(req.body, field)) {
-        nextDetails[field] = req.body[field];
-        hasDetailUpdate = true;
+    if (!isStudentSelfUpdate) {
+      const detailFields = ["phone", "city", "address", "age", "gender", "education"];
+      const nextDetails = {
+        ...(user.details?.toObject ? user.details.toObject() : user.details || {}),
+      };
+      let hasDetailUpdate = false;
+      detailFields.forEach((field) => {
+        if (Object.prototype.hasOwnProperty.call(req.body, field)) {
+          nextDetails[field] = req.body[field];
+          hasDetailUpdate = true;
+        }
+      });
+      if (hasDetailUpdate) {
+        updatedData.details = nextDetails;
       }
-    });
-    if (hasDetailUpdate) {
-      updatedData.details = nextDetails;
+
+      if (req.file) {
+        updatedData.profile = req.file.buffer.toString("base64");
+      }
     }
 
-    if (req.file) {
-      updatedData.profile = req.file.buffer.toString("base64");
-    }
-
-    await UserAuth.updateOne({ email: normalizeEmail(user.email) }, { $set: updatedData });
-    const updatedUser = await UserAuth.findOne({ email: normalizeEmail(user.email) });
+    await UserAuth.updateOne({ _id: user._id }, { $set: updatedData });
+    const updatedUser = await UserAuth.findById(user._id);
 
     return res.status(200).json({
       status: "success",
@@ -749,6 +759,87 @@ const updateStudentPortalAccountStatus = async (req, res) => {
   }
 };
 
+const updateStudentPortalAccount = async (req, res) => {
+  try {
+    const account = await UserAuth.findOne({
+      _id: req.params.id,
+      accountType: "student",
+    });
+    if (!account) {
+      return res.status(404).json({
+        success: false,
+        message: "Student portal account not found.",
+      });
+    }
+
+    const name = String(req.body.name || "").trim();
+    const email = normalizeEmail(req.body.email);
+    if (!name) {
+      return res.status(400).json({ success: false, message: "Student name is required." });
+    }
+    if (!email) {
+      return res.status(400).json({ success: false, message: "Login email is required." });
+    }
+
+    const existingEmail = await UserAuth.findOne({
+      email,
+      _id: { $ne: account._id },
+    }).lean();
+    if (existingEmail) {
+      return res.status(409).json({
+        success: false,
+        message: "This login email is already used by another account.",
+      });
+    }
+
+    account.name = name;
+    account.email = email;
+
+    if (req.body.password) {
+      const password = String(req.body.password);
+      if (password.length < 6) {
+        return res.status(400).json({
+          success: false,
+          message: "Password must be at least 6 characters.",
+        });
+      }
+      const isSamePassword = await bcrypt.compare(password, account.password);
+      account.password = isSamePassword
+        ? account.password
+        : await bcrypt.hash(password, await bcrypt.genSalt(10));
+      account.studentPortal = {
+        ...(account.studentPortal?.toObject
+          ? account.studentPortal.toObject()
+          : account.studentPortal || {}),
+        initialPassword: password,
+      };
+    }
+
+    await account.save();
+
+    if (account.student) {
+      await Admission.findByIdAndUpdate(account.student, {
+        $set: {
+          studentName: name,
+          emailAddress: email,
+        },
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: "Student portal account updated successfully.",
+      data: await serializeStudentAccount(account),
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: "Failed to update student portal account.",
+      error: error.message,
+    });
+  }
+};
+
 const completeUserProfile = async (req, res) => {
   try {
     const userId = req.params.id;
@@ -909,4 +1000,5 @@ export {
   listStudentPortalAccounts,
   deleteAllStudentPortalAccounts,
   updateStudentPortalAccountStatus,
+  updateStudentPortalAccount,
 };

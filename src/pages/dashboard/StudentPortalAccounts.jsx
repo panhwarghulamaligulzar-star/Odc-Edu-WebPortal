@@ -17,6 +17,7 @@ import {
 import {
   CopyOutlined,
   DeleteOutlined,
+  EditOutlined,
   KeyOutlined,
   ReloadOutlined,
   UserAddOutlined,
@@ -30,10 +31,12 @@ import {
   getStudentPortalAccounts,
   previewStudentPortalAccounts,
   updateStudentPortalAccountStatus,
+  updateStudentPortalAccount,
 } from "../../services/studentPortalAccountService";
 
 const StudentPortalAccounts = () => {
   const [form] = Form.useForm();
+  const [editForm] = Form.useForm();
   const [accounts, setAccounts] = useState([]);
   const [courses, setCourses] = useState([]);
   const [batches, setBatches] = useState([]);
@@ -43,6 +46,9 @@ const StudentPortalAccounts = () => {
   const [deletingAll, setDeletingAll] = useState(false);
   const [deleteAllOpen, setDeleteAllOpen] = useState(false);
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [editOpen, setEditOpen] = useState(false);
+  const [editingAccount, setEditingAccount] = useState(null);
+  const [updating, setUpdating] = useState(false);
   const [searchText, setSearchText] = useState("");
   const watchedCourseIds = Form.useWatch("courseIds", { form, preserve: true });
   const watchedBatchIds = Form.useWatch("batchIds", { form, preserve: true });
@@ -193,6 +199,40 @@ const StudentPortalAccounts = () => {
     message.success("Login details copied");
   };
 
+  const openEditAccount = (account) => {
+    setEditingAccount(account);
+    editForm.setFieldsValue({
+      name: account.name,
+      email: account.email,
+      password: "",
+    });
+    setEditOpen(true);
+  };
+
+  const handleEditAccount = async () => {
+    if (!editingAccount?._id) return;
+    try {
+      const values = await editForm.validateFields();
+      setUpdating(true);
+      const response = await updateStudentPortalAccount(editingAccount._id, {
+        name: values.name,
+        email: values.email,
+        ...(values.password ? { password: values.password } : {}),
+      });
+      message.success(response.message || "Student account updated");
+      setEditOpen(false);
+      setEditingAccount(null);
+      editForm.resetFields();
+      await loadData();
+    } catch (error) {
+      if (!error?.errorFields) {
+        message.error(error.message || "Failed to update student account");
+      }
+    } finally {
+      setUpdating(false);
+    }
+  };
+
   const columns = [
     {
       title: "Student",
@@ -264,6 +304,13 @@ const StudentPortalAccounts = () => {
       key: "actions",
       render: (_, account) => (
         <Space>
+          <Button
+            size="middle"
+            icon={<EditOutlined />}
+            onClick={() => openEditAccount(account)}
+          >
+            Edit
+          </Button>
           <Button size="middle" icon={<CopyOutlined />} onClick={() => copyLogin(account)}>
             Copy
           </Button>
@@ -481,6 +528,56 @@ const StudentPortalAccounts = () => {
             </div>
           ))}
         </div>
+      </Modal>
+
+      <Modal
+        title="Edit Student Portal Account"
+        open={editOpen}
+        onCancel={() => {
+          if (updating) return;
+          setEditOpen(false);
+          setEditingAccount(null);
+          editForm.resetFields();
+        }}
+        onOk={handleEditAccount}
+        confirmLoading={updating}
+        okText="Save Changes"
+        destroyOnHidden
+      >
+        <Form form={editForm} layout="vertical">
+          <Form.Item
+            name="name"
+            label="Student Name"
+            rules={[{ required: true, message: "Student name is required" }]}
+          >
+            <Input />
+          </Form.Item>
+          <Form.Item
+            name="email"
+            label="Login Email"
+            rules={[
+              { required: true, message: "Login email is required" },
+              { type: "email", message: "Enter a valid email address" },
+            ]}
+          >
+            <Input autoComplete="email" />
+          </Form.Item>
+          <Form.Item
+            name="password"
+            label="Password"
+            extra="Leave blank to keep the current password."
+            rules={[
+              {
+                validator(_, value) {
+                  if (!value || value.length >= 6) return Promise.resolve();
+                  return Promise.reject(new Error("Minimum 6 characters"));
+                },
+              },
+            ]}
+          >
+            <Input.Password autoComplete="new-password" />
+          </Form.Item>
+        </Form>
       </Modal>
 
       <Modal

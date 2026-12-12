@@ -13,6 +13,7 @@ import {
   listStudentPortalAccounts,
   deleteAllStudentPortalAccounts,
   updateStudentPortalAccountStatus,
+  updateStudentPortalAccount,
 } from "../controller/userAccountcontroller.js";
 import authMiddleware from "../midlewear/authMiddleware.js";
 import requireAuth from "../midlewear/requireAuth.js";
@@ -44,5 +45,6 @@ accountRoute.delete("/student-portal-accounts", authMiddleware, requireAuth, sup
 accountRoute.post("/student-portal-accounts/preview", authMiddleware, requireAuth, superAdminOnly, previewStudentPortalAccounts);
 accountRoute.post("/student-portal-accounts/bulk", authMiddleware, requireAuth, superAdminOnly, createStudentPortalAccounts);
 accountRoute.patch("/student-portal-accounts/:id/status", authMiddleware, requireAuth, superAdminOnly, updateStudentPortalAccountStatus);
+accountRoute.put("/student-portal-accounts/:id", authMiddleware, requireAuth, superAdminOnly, updateStudentPortalAccount);
 
 export { accountRoute };

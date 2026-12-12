@@ -16,7 +16,6 @@ import {
   Table,
   Tabs,
   Tag,
-  Upload,
   message,
 } from "antd";
 import {
@@ -25,7 +24,6 @@ import {
   EyeOutlined,
   LockOutlined,
   LogoutOutlined,
-  SaveOutlined,
   SendOutlined,
   UserOutlined,
 } from "@ant-design/icons";
@@ -33,7 +31,6 @@ import { FaSearch, FaCog } from "react-icons/fa";
 import { TbArrowsMaximize } from "react-icons/tb";
 import {
   Award,
-  Camera,
   GraduationCap,
   Mail,
   MapPin,
@@ -67,7 +64,6 @@ const StudentPortal = () => {
   const [activeTab, setActiveTab] = useState("student-info");
   const [profileForm] = Form.useForm();
   const [passwordForm] = Form.useForm();
-  const [savingProfile, setSavingProfile] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
   const [selectedCourseInfo, setSelectedCourseInfo] = useState(null);
   const [studentTests, setStudentTests] = useState([]);
@@ -150,32 +146,10 @@ const StudentPortal = () => {
     navigate("/login", { replace: true });
   };
 
-  const saveProfile = async (values) => {
-    setSavingProfile(true);
-    try {
-      const formData = new FormData();
-      formData.append("name", values.name || "");
-      formData.append("email", values.email || user.email);
-      formData.append("city", values.city || "");
-      formData.append("address", values.address || "");
-      const file = values.profile?.fileList?.[0]?.originFileObj;
-      if (file) formData.append("profile", file);
-      await updateAdminInfo(user._id, formData);
-      await refreshProfile();
-      message.success("Profile updated successfully");
-    } catch (error) {
-      message.error(error.message || "Failed to update profile");
-    } finally {
-      setSavingProfile(false);
-    }
-  };
-
   const savePassword = async (values) => {
     setSavingPassword(true);
     try {
       const formData = new FormData();
-      formData.append("name", user.name || "");
-      formData.append("email", user.email || "");
       formData.append("password", values.password);
       await updateAdminInfo(user._id, formData);
       passwordForm.resetFields();
@@ -629,14 +603,18 @@ const StudentPortal = () => {
               </p>
             </div>
           </div>
-          <Form form={profileForm} layout="vertical" onFinish={saveProfile}>
+          <Form form={profileForm} layout="vertical">
             <div className="grid grid-cols-1 gap-x-5 md:grid-cols-2">
               <Form.Item
                 name="name"
                 label="Full name"
                 rules={[{ required: true, message: "Name is required" }]}
               >
-                <Input className="form-input" prefix={<UserRound size={16} className="text-slate-400" />} />
+                <Input
+                  className="form-input"
+                  prefix={<UserRound size={16} className="text-slate-400" />}
+                  disabled
+                />
               </Form.Item>
               <Form.Item name="email" label="Login email">
                 <Input
@@ -650,6 +628,7 @@ const StudentPortal = () => {
                   className="form-input"
                   prefix={<MapPin size={16} className="text-slate-400" />}
                   placeholder="Your city"
+                  disabled
                 />
               </Form.Item>
               <Form.Item name="address" label="Address" className="md:col-span-2">
@@ -659,29 +638,12 @@ const StudentPortal = () => {
                   placeholder="Your address"
                   maxLength={300}
                   showCount
+                  disabled
                 />
               </Form.Item>
             </div>
-            <Form.Item name="profile" label="Profile picture">
-              <Upload
-                beforeUpload={() => false}
-                maxCount={1}
-                listType="picture"
-                accept="image/*"
-              >
-                <Button icon={<Camera size={16} />}>Choose a profile picture</Button>
-              </Upload>
-            </Form.Item>
-            <div className="flex justify-end border-t border-slate-100 pt-4">
-              <Button
-                type="primary"
-                htmlType="submit"
-                loading={savingProfile}
-                icon={<SaveOutlined />}
-                className="h-10 !bg-primary !border-primary"
-              >
-                Save profile
-              </Button>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
+              Profile details are managed by the administration. Students can change only their password.
             </div>
           </Form>
         </section>

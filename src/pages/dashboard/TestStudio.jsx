@@ -278,16 +278,23 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
     [detailFilters.batchIds, rankedDetailAttempts],
   );
   const positionGroups = useMemo(
-    () => groupAttemptsByScore(rankedPositionHolderAttempts).slice(0, 3),
-    [rankedPositionHolderAttempts],
+    () =>
+      detailTest?.status === "completed"
+        ? groupAttemptsByScore(rankedPositionHolderAttempts).slice(0, 3)
+        : [],
+    [detailTest?.status, rankedPositionHolderAttempts],
   );
   const positionByAttemptId = useMemo(
-    () => new Map(
-      groupAttemptsByScore(rankedPositionHolderAttempts)
-        .slice(0, 3)
-        .flatMap((group, index) => group.attempts.map((attempt) => [String(attempt._id), index + 1])),
-    ),
-    [rankedPositionHolderAttempts],
+    () =>
+      detailTest?.status === "completed"
+        ? new Map(
+            groupAttemptsByScore(rankedPositionHolderAttempts).flatMap(
+              (group, index) =>
+                group.attempts.map((attempt) => [String(attempt._id), index + 1]),
+            ),
+          )
+        : new Map(),
+    [detailTest?.status, rankedPositionHolderAttempts],
   );
   const detailPerformanceSummary = useMemo(() => {
     const answerTotals = submittedDetailAttempts.reduce(
@@ -1421,36 +1428,36 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
     }, {});
   };
 
-  const drawTestPaperHeader = async (doc, test) => {
+  const drawTestPaperHeader = async (doc, test, includeTestInfo = false) => {
     const paperHeader = getConfiguredPaperHeader(test);
     const logoData = await normalizePdfLogo(paperHeader.logo);
     const academyName = paperHeader.academyName || "Academy / Institute Name";
     const pageWidth = doc.internal.pageSize.getWidth();
     const margin = 14;
     const contentWidth = pageWidth - margin * 2;
-    const logoSize = 36;
-    const top = 12;
+    const logoSize = 30;
+    const top = 8;
     const logoRendered = addPdfImage(doc, logoData, margin, top, logoSize, logoSize);
     const textLeft = logoRendered ? margin + logoSize + 8 : margin;
     const textWidth = logoRendered ? contentWidth - logoSize - 8 : contentWidth;
     const textCenter = textLeft + textWidth / 2;
-    let y = top + 3;
+    let y = top + 4;
 
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(16);
+    doc.setFontSize(15);
     const academyLines = doc.splitTextToSize(String(academyName), textWidth);
     doc.text(academyLines, textCenter, y, { align: "center" });
-    y += academyLines.length * 7;
+    y += academyLines.length * 6;
 
     if (paperHeader.logoText && paperHeader.logoText !== academyName) {
-      doc.setFontSize(11);
+      doc.setFontSize(9);
       const logoTextLines = doc.splitTextToSize(String(paperHeader.logoText), textWidth);
       doc.text(logoTextLines, textCenter, y, { align: "center" });
-      y += logoTextLines.length * 5.5;
+      y += logoTextLines.length * 4.5;
     }
 
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(9);
+    doc.setFontSize(8);
     const headerLines = [
       paperHeader.address,
       [paperHeader.phone, paperHeader.email, paperHeader.website].filter(Boolean).join(" | "),
@@ -1460,84 +1467,59 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
     headerLines.forEach((line) => {
       const lines = doc.splitTextToSize(String(line), textWidth);
       doc.text(lines, textCenter, y, { align: "center" });
-      y += lines.length * 4.7;
+      y += lines.length * 4;
     });
 
-    const dividerY = Math.max(y + 5, top + (logoRendered ? logoSize + 5 : 27));
-    doc.setDrawColor(20, 40, 90);
-    doc.setLineWidth(0.3);
-    doc.line(margin, dividerY, pageWidth - margin, dividerY);
-    return dividerY + 8;
-  };
-
-  const downloadTestPaperPdf = async (test) => {
-    try {
-      const doc = new jsPDF({ unit: "mm", format: "a4" });
-      let y = await drawTestPaperHeader(doc, test);
-      const pageHeight = doc.internal.pageSize.getHeight();
-      const addPageIfNeeded = async (space = 20) => {
-        if (y + space <= pageHeight - 15) return;
-        doc.addPage();
-        y = await drawTestPaperHeader(doc, test);
-      };
-
+    if (includeTestInfo) {
       const pageWidth = doc.internal.pageSize.getWidth();
       const centerX = pageWidth / 2;
-      const contentWidth = pageWidth - 28;
+      const contentWidth = pageWidth - margin * 2;
       const testCourses = (test.courses || [])
         .map((course) => course?.courseName)
         .filter(Boolean);
       const courseName =
         testCourses.join(", ") || test.course?.courseName || "N/A";
 
-      await addPageIfNeeded(48);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(14);
-      y = addPdfText(doc, test.title || "Test Paper", centerX, y, {
-        align: "center",
-        maxWidth: contentWidth,
-        lineHeight: 7,
-      });
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      y = addPdfText(
-        doc,
-        `Course: ${courseName}    Topic: ${test.topic || "N/A"}    Marks: ${test.totalMarks || 0}`,
-        centerX,
-        y + 1,
-        { align: "center", maxWidth: contentWidth, lineHeight: 5 },
-      );
-      y = addPdfText(
-        doc,
-        `Duration: ${test.schedule?.durationMinutes || "-"} minutes    Date: ${dayjs().format("DD MMM YYYY")}`,
-        centerX,
-        y,
-        { align: "center", maxWidth: contentWidth, lineHeight: 5 },
-      );
-
       y += 3;
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(11);
-      y = addPdfText(doc, "Test Time", centerX, y, {
+      doc.setFontSize(13);
+      y = addPdfText(doc, test.title || "Test Paper", centerX, y, {
         align: "center",
         maxWidth: contentWidth,
         lineHeight: 6,
       });
       doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      const startAt = test.schedule?.startAt
-        ? dayjs(test.schedule.startAt).format("DD MMM YYYY, hh:mm A")
-        : "Not set";
-      const endAt = test.schedule?.endAt
-        ? dayjs(test.schedule.endAt).format("DD MMM YYYY, hh:mm A")
-        : "Not set";
-      y = addPdfText(doc, `Start: ${startAt}    End: ${endAt}`, centerX, y, {
-        align: "center",
-        maxWidth: contentWidth,
-        lineHeight: 5,
-      });
+      doc.setFontSize(9);
+      y = addPdfText(
+        doc,
+        `Course: ${courseName} | Topic: ${test.topic || "N/A"} | Marks: ${test.totalMarks || 0} | Date: ${dayjs().format("DD MMM YYYY")}`,
+        centerX,
+        y,
+        { align: "center", maxWidth: contentWidth, lineHeight: 4.5 },
+      );
+    }
+
+    const dividerY = Math.max(y + 3, top + (logoRendered ? logoSize + 2 : 24));
+    doc.setDrawColor(20, 40, 90);
+    doc.setLineWidth(0.3);
+    doc.line(margin, dividerY, pageWidth - margin, dividerY);
+    return dividerY + 5;
+  };
+
+  const downloadTestPaperPdf = async (test) => {
+    try {
+      const doc = new jsPDF({ unit: "mm", format: "a4" });
+      let y = await drawTestPaperHeader(doc, test, true);
+      const pageHeight = doc.internal.pageSize.getHeight();
+      const addPageIfNeeded = async (space = 20) => {
+        if (y + space <= pageHeight - 15) return;
+        doc.addPage();
+        y = await drawTestPaperHeader(doc, test);
+      };
+      await addPageIfNeeded(24);
+
       if (test.instructions) {
-        y += 3;
+        y += 1;
         doc.setFont("helvetica", "bold");
         y = addPdfText(doc, "Instructions", 14, y);
         doc.setFont("helvetica", "normal");
@@ -1546,30 +1528,26 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
 
       if (test.questions?.length) {
         await addPageIfNeeded(18);
-        y += 3;
+        y += 2;
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(12);
+        doc.setFontSize(11);
         y = addPdfText(doc, "Test Questions", 14, y, {
           maxWidth: 180,
-          lineHeight: 6,
+          lineHeight: 5,
         });
         doc.setFont("helvetica", "normal");
-        doc.setFontSize(10);
+        doc.setFontSize(9);
         y = addPdfText(
           doc,
           "Read each question carefully and choose or write the best answer.",
           14,
           y,
-          { maxWidth: 180, lineHeight: 5 },
+          { maxWidth: 180, lineHeight: 4.5 },
         );
       }
 
       for (let index = 0; index < (test.questions || []).length; index += 1) {
         const question = (test.questions || [])[index];
-        if (test.settings?.layout === "one_by_one" && index > 0) {
-          doc.addPage();
-          y = await drawTestPaperHeader(doc, test);
-        }
         await addPageIfNeeded(30);
         y += 4;
         doc.setFont("helvetica", "bold");
@@ -2544,7 +2522,11 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
               })}
             </div>
           ) : (
-            <Empty description="Position holders appear after students submit the test" />
+            <Empty description={
+              detailTest.status === "completed"
+                ? "No submitted results are available"
+                : "Positions appear after the test is completed"
+            } />
           )}
         </Card>
         <Modal
@@ -2909,7 +2891,24 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
                 title: "Position",
                 render: (_, attempt) => {
                   const position = positionByAttemptId.get(String(attempt._id));
-                  return position ? <Tag color={position === 1 ? "gold" : position === 2 ? "default" : "orange"}>{position === 1 ? "1st" : position === 2 ? "2nd" : "3rd"}</Tag> : "—";
+                  if (position) {
+                    const suffix =
+                      position % 100 >= 11 && position % 100 <= 13
+                        ? "th"
+                        : position % 10 === 1
+                          ? "st"
+                          : position % 10 === 2
+                            ? "nd"
+                            : position % 10 === 3
+                              ? "rd"
+                              : "th";
+                    return (
+                      <Tag color={position === 1 ? "gold" : position === 2 ? "default" : position === 3 ? "orange" : "blue"}>
+                        {position}{suffix}
+                      </Tag>
+                    );
+                  }
+                  return <Tag color="orange">Pending</Tag>;
                 },
               },
               {
@@ -2940,7 +2939,9 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
                 dataIndex: "status",
                 render: (value) => {
                   const submitted = ["submitted", "auto_submitted", "graded"].includes(value);
-                  return <Tag color={submitted ? "green" : value === "in_progress" ? "blue" : "orange"}>{value}</Tag>;
+                  if (submitted) return <Tag color="green">Submitted</Tag>;
+                  if (value === "in_progress") return <Tag color="blue">In Progress</Tag>;
+                  return <Tag color="orange">Pending</Tag>;
                 },
               },
               { title: "Score", render: (_, attempt) => `${attempt.score || 0} (${attempt.percentage || 0}%)` },
@@ -2949,7 +2950,7 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
                 render: (_, attempt) =>
                   ["submitted", "auto_submitted", "graded"].includes(attempt.status)
                     ? <Tag color={attempt.passed ? "green" : "red"}>{attempt.passed ? "Passed" : "Not Passed"}</Tag>
-                    : <Tag color="orange">Remaining</Tag>,
+                    : <Tag color="orange">Pending</Tag>,
               },
               { title: "Submitted", render: (_, attempt) => attempt.submittedAt ? dayjs(attempt.submittedAt).format("DD MMM YYYY, hh:mm A") : "Not submitted" },
               {

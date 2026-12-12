@@ -44,3 +44,12 @@ export const updateStudentPortalAccountStatus = async (id, isActive) => {
     throw error.response?.data || { message: "Something went wrong" };
   }
 };
+
+export const updateStudentPortalAccount = async (id, payload) => {
+  try {
+    const response = await api.put(`/user/student-portal-accounts/${id}`, payload);
+    return response.data;
+  } catch (error) {
+    throw error.response?.data || { message: "Something went wrong" };
+  }
+};
