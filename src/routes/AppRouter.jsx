@@ -31,6 +31,7 @@ import Courses from "../pages/dashboard/Courses";
 import Teachers from "../pages/dashboard/Teachers";
 import EmployeeDashboard from "../pages/dashboard/EmployeeDashboard";
 import TestStudio from "../pages/dashboard/TestStudio";
+import QuestionBank from "../pages/dashboard/QuestionBank";
 import StudentTestHistory from "../pages/dashboard/StudentTestHistory";
 import TestPaperHeader from "../pages/dashboard/TestPaperHeader";
 import Students from "../pages/dashboard/Students";
@@ -97,6 +98,7 @@ function AppRouter() {
           <Route path="employees/:teacherId" element={<ProtectedRoute moduleKey="employees"><Teachers /></ProtectedRoute>} />
           <Route path="employee-accounts" element={<Navigate to="/dashboard/super-admin?section=roles&view=users" replace />} />
           <Route path="test-studio" element={<ProtectedRoute moduleKey="test_studio"><TestStudio /></ProtectedRoute>} />
+          <Route path="question-bank" element={<ProtectedRoute moduleKey="test_studio"><QuestionBank /></ProtectedRoute>} />
           <Route path="test-studio/create" element={<ProtectedRoute moduleKey="test_studio" action="create"><TestStudio setupMode /></ProtectedRoute>} />
           <Route path="test-studio/student/:studentId" element={<ProtectedRoute moduleKey="test_studio"><StudentTestHistory /></ProtectedRoute>} />
           <Route path="test-studio/:id" element={<ProtectedRoute moduleKey="test_studio"><TestStudio detailMode /></ProtectedRoute>} />
@@ -173,6 +175,7 @@ function AppRouter() {
           <Route index element={<ProtectedRoute moduleKey="dashboard"><EmployeeDashboard /></ProtectedRoute>} />
           <Route path="employees" element={<ProtectedRoute moduleKey="employees"><Teachers /></ProtectedRoute>} />
           <Route path="test-studio" element={<ProtectedRoute moduleKey="test_studio"><TestStudio /></ProtectedRoute>} />
+          <Route path="question-bank" element={<ProtectedRoute moduleKey="test_studio"><QuestionBank /></ProtectedRoute>} />
           <Route path="test-studio/create" element={<ProtectedRoute moduleKey="test_studio" action="create"><TestStudio setupMode /></ProtectedRoute>} />
           <Route path="test-studio/student/:studentId" element={<ProtectedRoute moduleKey="test_studio"><StudentTestHistory /></ProtectedRoute>} />
           <Route path="test-studio/:id" element={<ProtectedRoute moduleKey="test_studio"><TestStudio detailMode /></ProtectedRoute>} />

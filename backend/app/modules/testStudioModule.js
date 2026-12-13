@@ -171,6 +171,38 @@ const testSchema = new mongoose.Schema(
 testSchema.index({ teacherUser: 1, status: 1, createdAt: -1 });
 testSchema.index({ "assignedBatches.batch": 1 });
 
+const syllabusChapterSchema = new mongoose.Schema(
+  {
+    _id: {
+      type: String,
+      default: () => new mongoose.Types.ObjectId().toString(),
+    },
+    title: { type: String, required: true, trim: true },
+    description: { type: String, default: "", trim: true },
+    order: { type: Number, default: 0, min: 0 },
+  },
+  { _id: false },
+);
+
+const syllabusSchema = new mongoose.Schema(
+  {
+    _id: {
+      type: String,
+      default: () => new mongoose.Types.ObjectId().toString(),
+    },
+    owner: { type: String, ref: "User", required: true, index: true },
+    course: { type: String, ref: "Course", required: true, index: true },
+    title: { type: String, required: true, trim: true },
+    description: { type: String, default: "", trim: true },
+    allowedQuestionTypes: { type: [String], default: [] },
+    chapters: { type: [syllabusChapterSchema], default: [] },
+    isDeleted: { type: Boolean, default: false, index: true },
+  },
+  { timestamps: true },
+);
+
+syllabusSchema.index({ owner: 1, course: 1, title: 1 });
+
 const questionBankSchema = new mongoose.Schema(
   {
     _id: {
@@ -179,6 +211,8 @@ const questionBankSchema = new mongoose.Schema(
     },
     owner: { type: String, ref: "User", required: true, index: true },
     course: { type: String, ref: "Course", required: true, index: true },
+    syllabus: { type: String, ref: "Syllabus", default: null, index: true },
+    chapter: { type: String, default: "", trim: true, index: true },
     topic: { type: String, default: "", trim: true },
     questionType: { type: String, required: true },
     difficulty: {
@@ -280,6 +314,7 @@ const testViolationSchema = new mongoose.Schema(
 );
 
 export const Test = mongoose.model("Test", testSchema);
+export const Syllabus = mongoose.model("Syllabus", syllabusSchema);
 export const QuestionBank = mongoose.model("QuestionBank", questionBankSchema);
 export const TestAttempt = mongoose.model("TestAttempt", testAttemptSchema);
 export const TestAuditLog = mongoose.model("TestAuditLog", testAuditLogSchema);

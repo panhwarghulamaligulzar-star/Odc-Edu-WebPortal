@@ -74,7 +74,7 @@ const SideBarManu = () => {
           })
         : visibleLinks;
 
-      return orderedLinks.map((item) => {
+      const mappedLinks = orderedLinks.map((item) => {
         if (!employeeMode) return item;
         if (item.key === "dashboard") {
           return { ...item, path: "/employee-dashboard" };
@@ -87,6 +87,21 @@ const SideBarManu = () => {
         }
         return item;
       });
+
+      if (!superAdminMode && permissions?.test_studio?.view) {
+        mappedLinks.splice(
+          employeeMode ? 2 : 1,
+          0,
+          {
+            key: "question-bank",
+            label: "Question Bank",
+            path: employeeMode ? "/employee-dashboard/question-bank" : "/dashboard/question-bank",
+            icon: MdMenuBook,
+          },
+        );
+      }
+
+      return mappedLinks;
     },
     [superAdminMode, permissions, employeeMode],
   );

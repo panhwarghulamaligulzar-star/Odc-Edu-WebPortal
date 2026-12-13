@@ -7,6 +7,7 @@ import UserAuth from "../modules/userAuthModal.js";
 import Admission from "../modules/AdmissionModule.js";
 import {
   QuestionBank,
+  Syllabus,
   Test,
   TestAttempt,
   TestAuditLog,
@@ -1555,6 +1556,170 @@ export const duplicateTest = async (req, res) => {
   }
 };
 
+export const getSylabi = async (req, res) => {
+  try {
+    const courseIds = await getAssignedCourseIds(req);
+    const filter = {
+      owner: getUserId(req),
+      isDeleted: false,
+      course: { $in: req.query.courseId ? [req.query.courseId] : courseIds },
+    };
+    const data = await Syllabus.find(filter).sort({ createdAt: -1 }).lean();
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+export const saveSyllabus = async (req, res) => {
+  try {
+    const { courseId, title, description = "", allowedQuestionTypes = [], chapters = [] } = req.body;
+    await assertCourseAccess(req, courseId);
+    const cleanTitle = stripUnsafeHtml(title);
+    if (!cleanTitle) return res.status(400).json({ success: false, message: "Syllabus title is required." });
+    const cleanTypes = normalizeArray(allowedQuestionTypes).filter((type) => QUESTION_TYPES.has(type));
+    if (!cleanTypes.length) {
+      return res.status(400).json({ success: false, message: "Select at least one allowed question type." });
+    }
+    const cleanChapters = (Array.isArray(chapters) ? chapters : [])
+      .map((chapter, index) => ({
+        _id: chapter._id,
+        title: stripUnsafeHtml(chapter.title),
+        description: stripUnsafeHtml(chapter.description),
+        order: Number(chapter.order ?? index),
+      }))
+      .filter((chapter) => chapter.title);
+
+    const syllabus = await Syllabus.create({
+      owner: getUserId(req),
+      course: courseId,
+      title: cleanTitle,
+      description: stripUnsafeHtml(description),
+      allowedQuestionTypes: cleanTypes,
+      chapters: cleanChapters,
+    });
+    res.status(201).json({ success: true, message: "Syllabus created", data: syllabus });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+export const updateSyllabus = async (req, res) => {
+  try {
+    const syllabus = await Syllabus.findOne({ _id: req.params.id, owner: getUserId(req), isDeleted: false });
+    if (!syllabus) return res.status(404).json({ success: false, message: "Syllabus not found." });
+    await assertCourseAccess(req, syllabus.course);
+    const cleanTypes = normalizeArray(req.body.allowedQuestionTypes).filter((type) => QUESTION_TYPES.has(type));
+    if (req.body.allowedQuestionTypes !== undefined && !cleanTypes.length) {
+      return res.status(400).json({ success: false, message: "Select at least one allowed question type." });
+    }
+    if (req.body.title !== undefined) syllabus.title = stripUnsafeHtml(req.body.title);
+    if (req.body.description !== undefined) syllabus.description = stripUnsafeHtml(req.body.description);
+    if (req.body.allowedQuestionTypes !== undefined) syllabus.allowedQuestionTypes = cleanTypes;
+    if (Array.isArray(req.body.chapters)) {
+      syllabus.chapters = req.body.chapters
+        .map((chapter, index) => ({
+          _id: chapter._id,
+          title: stripUnsafeHtml(chapter.title),
+          description: stripUnsafeHtml(chapter.description),
+          order: Number(chapter.order ?? index),
+        }))
+        .filter((chapter) => chapter.title);
+    }
+    await syllabus.save();
+    res.status(200).json({ success: true, message: "Syllabus updated", data: syllabus });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+export const deleteSyllabus = async (req, res) => {
+  try {
+    const syllabus = await Syllabus.findOne({ _id: req.params.id, owner: getUserId(req), isDeleted: false });
+    if (!syllabus) return res.status(404).json({ success: false, message: "Syllabus not found." });
+    await assertCourseAccess(req, syllabus.course);
+    syllabus.isDeleted = true;
+    await syllabus.save();
+    await QuestionBank.updateMany({ syllabus: syllabus._id, owner: getUserId(req) }, { $set: { isDeleted: true } });
+    res.status(200).json({ success: true, message: "Syllabus deleted" });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+export const saveQuestionBankItem = async (req, res) => {
+  try {
+    const { courseId, syllabusId, chapter, question } = req.body;
+    await assertCourseAccess(req, courseId);
+    if (!syllabusId) return res.status(400).json({ success: false, message: "Syllabus is required." });
+    if (!chapter) return res.status(400).json({ success: false, message: "Chapter is required." });
+    const syllabus = await Syllabus.findOne({ _id: syllabusId, owner: getUserId(req), isDeleted: false });
+    if (!syllabus) return res.status(404).json({ success: false, message: "Syllabus not found." });
+    const normalized = normalizeQuestion(question || {});
+    if (!normalized.questionText) return res.status(400).json({ success: false, message: "Question text is required." });
+    if (!syllabus.allowedQuestionTypes.includes(normalized.questionType)) {
+      return res.status(400).json({ success: false, message: "This question type is not allowed by the syllabus." });
+    }
+    const item = await QuestionBank.create({
+      owner: getUserId(req),
+      course: courseId,
+      syllabus: syllabusId,
+      chapter: stripUnsafeHtml(chapter),
+      topic: stripUnsafeHtml(req.body.topic || syllabus.title),
+      questionType: normalized.questionType,
+      difficulty: normalized.difficulty,
+      questionText: normalized.questionText,
+      options: normalized.options,
+      correctAnswers: normalized.correctAnswers,
+      modelAnswer: normalized.modelAnswer,
+      explanation: normalized.explanation,
+      defaultMarks: normalized.marks,
+      tags: normalized.tags,
+    });
+    res.status(201).json({ success: true, message: "Question added", data: item });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+export const updateQuestionBankItem = async (req, res) => {
+  try {
+    const item = await QuestionBank.findOne({ _id: req.params.id, owner: getUserId(req), isDeleted: false });
+    if (!item) return res.status(404).json({ success: false, message: "Question not found." });
+    await assertCourseAccess(req, item.course);
+    const normalized = normalizeQuestion(req.body.question || req.body);
+    if (!normalized.questionText) return res.status(400).json({ success: false, message: "Question text is required." });
+    if (req.body.chapter) item.chapter = stripUnsafeHtml(req.body.chapter);
+    if (req.body.syllabusId) item.syllabus = req.body.syllabusId;
+    item.questionType = normalized.questionType;
+    item.difficulty = normalized.difficulty;
+    item.questionText = normalized.questionText;
+    item.options = normalized.options;
+    item.correctAnswers = normalized.correctAnswers;
+    item.modelAnswer = normalized.modelAnswer;
+    item.explanation = normalized.explanation;
+    item.defaultMarks = normalized.marks;
+    item.tags = normalized.tags;
+    await item.save();
+    res.status(200).json({ success: true, message: "Question updated", data: item });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
+export const deleteQuestionBankItem = async (req, res) => {
+  try {
+    const item = await QuestionBank.findOne({ _id: req.params.id, owner: getUserId(req), isDeleted: false });
+    if (!item) return res.status(404).json({ success: false, message: "Question not found." });
+    await assertCourseAccess(req, item.course);
+    item.isDeleted = true;
+    await item.save();
+    res.status(200).json({ success: true, message: "Question deleted" });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
 export const getQuestionBank = async (req, res) => {
   try {
     const courseIds = await getAssignedCourseIds(req);
@@ -1564,6 +1729,8 @@ export const getQuestionBank = async (req, res) => {
       $or: [{ owner: getUserId(req) }, { isShared: true }],
     };
     if (req.query.questionType) filter.questionType = req.query.questionType;
+    if (req.query.syllabus) filter.syllabus = req.query.syllabus;
+    if (req.query.chapter) filter.chapter = req.query.chapter;
     const data = await QuestionBank.find(filter).sort({ createdAt: -1 }).lean();
     res.status(200).json({ success: true, data });
   } catch (error) {
@@ -1574,14 +1741,28 @@ export const getQuestionBank = async (req, res) => {
 export const importQuestionBank = async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ success: false, message: "No file uploaded" });
-    const { courseId } = req.body;
+    const { courseId, syllabusId, chapter } = req.body;
     await assertCourseAccess(req, courseId);
+    let syllabus = null;
+    if (syllabusId) {
+      syllabus = await Syllabus.findOne({ _id: syllabusId, owner: getUserId(req), isDeleted: false });
+      if (!syllabus) return res.status(404).json({ success: false, message: "Syllabus not found." });
+    }
     const workbook = XLSX.read(req.file.buffer, { type: "buffer", cellDates: true });
-    const rows = workbook.SheetNames[0]
-      ? XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { defval: "", raw: false })
-      : [];
-    const docs = rows
-      .map((row) => {
+    const rows = workbook.SheetNames.flatMap((sheetName) =>
+      XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { defval: "", raw: false }),
+    );
+    const docs = [];
+    const skipped = [];
+    rows.forEach((row, rowIndex) => {
+      const questionText = String(row.Question || row.questionText || "").trim();
+      if (!questionText) {
+        if (Object.values(row).some((value) => String(value || "").trim())) {
+          skipped.push({ row: rowIndex + 2, reason: "Question text is missing." });
+        }
+        return;
+      }
+      try {
         const correctAnswers = new Set(
           String(row["Correct Answer"] || "")
             .split(",")
@@ -1611,8 +1792,8 @@ export const importQuestionBank = async (req, res) => {
           }));
         }
 
-        return normalizeQuestion({
-          questionText: row.Question || row.questionText,
+        const normalized = normalizeQuestion({
+          questionText,
           questionType,
           difficulty: String(row.Difficulty || "medium").toLowerCase(),
           marks: row.Marks || 1,
@@ -1622,25 +1803,80 @@ export const importQuestionBank = async (req, res) => {
           explanation: row.Explanation || "",
           tags: row.Tags || "",
         });
-      })
-      .filter((question) => question.questionText)
-      .map((question) => ({
-        owner: getUserId(req),
-        course: courseId,
-        topic: stripUnsafeHtml(req.body.topic || ""),
-        questionType: question.questionType,
-        difficulty: question.difficulty,
-        questionText: question.questionText,
-        options: question.options,
-        correctAnswers: question.correctAnswers,
-        modelAnswer: question.modelAnswer,
-        explanation: question.explanation,
-        defaultMarks: question.marks,
-        tags: question.tags,
-      }));
+        if (!QUESTION_TYPES.has(questionType)) {
+          skipped.push({ row: rowIndex + 2, reason: `Unsupported question type "${questionType}".` });
+          return;
+        }
+        if (syllabus && !syllabus.allowedQuestionTypes.includes(questionType)) {
+          skipped.push({ row: rowIndex + 2, reason: `Question type "${questionType}" is not allowed by this syllabus.` });
+          return;
+        }
+        const selectedChapter = stripUnsafeHtml(chapter);
+        const candidateChapter = stripUnsafeHtml(row.Chapter || row.chapter || "");
+        let rowChapter = candidateChapter || selectedChapter;
+        if (syllabus?.chapters?.length) {
+          const matchingChapter = syllabus.chapters.find((item) =>
+            item.title.trim().toLowerCase() === candidateChapter.trim().toLowerCase(),
+          );
+          const selectedMatchingChapter = syllabus.chapters.find((item) =>
+            item.title.trim().toLowerCase() === selectedChapter.trim().toLowerCase(),
+          );
+          if (matchingChapter) {
+            rowChapter = matchingChapter.title;
+          } else if (selectedMatchingChapter) {
+            rowChapter = selectedMatchingChapter.title;
+          } else if (!rowChapter) {
+            skipped.push({ row: rowIndex + 2, reason: "Chapter is missing." });
+            return;
+          }
+        }
+        if (["mcq_single", "mcq_multiple", "true_false"].includes(questionType)) {
+          const validOptions = normalized.options.filter((option) => option.text);
+          const correctOptions = validOptions.filter((option) => option.isCorrect);
+          if (validOptions.length < 2) {
+            skipped.push({ row: rowIndex + 2, reason: "At least two options are required." });
+            return;
+          }
+          if (!correctOptions.length) {
+            skipped.push({ row: rowIndex + 2, reason: "No correct answer was provided." });
+            return;
+          }
+          if (questionType === "mcq_single" && correctOptions.length !== 1) {
+            skipped.push({ row: rowIndex + 2, reason: "Single-correct MCQ must have exactly one correct answer." });
+            return;
+          }
+        }
+        docs.push({
+          ...normalized,
+          chapter: rowChapter,
+          owner: getUserId(req),
+          course: courseId,
+          syllabus: syllabusId || null,
+          topic: stripUnsafeHtml(req.body.topic || syllabus?.title || ""),
+          defaultMarks: normalized.marks,
+        });
+      } catch (error) {
+        skipped.push({ row: rowIndex + 2, reason: error.message || "The row could not be processed." });
+      }
+    });
 
     if (docs.length) await QuestionBank.insertMany(docs, { ordered: false });
-    res.status(200).json({ success: true, message: "Questions imported", data: { imported: docs.length } });
+    const byType = docs.reduce((summary, question) => {
+      summary[question.questionType] = (summary[question.questionType] || 0) + 1;
+      return summary;
+    }, {});
+
+    res.status(200).json({
+      success: true,
+      message: docs.length ? "Questions imported" : "No valid questions found",
+      data: {
+        imported: docs.length,
+        totalRows: rows.length,
+        skipped: skipped.length,
+        byType,
+        errors: skipped.slice(0, 20),
+      },
+    });
   } catch (error) {
     res.status(error.statusCode || 500).json({ success: false, message: error.message });
   }

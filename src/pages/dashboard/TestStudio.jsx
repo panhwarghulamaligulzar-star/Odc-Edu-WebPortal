@@ -5,6 +5,7 @@ import {
   Card,
   Checkbox,
   DatePicker,
+  Dropdown,
   Empty,
   Form,
   Input,
@@ -66,6 +67,7 @@ import {
   getTestById,
   getTestAttempts,
   getQuestionBank,
+  getSyllabi,
   getTests,
   getTestStudioOptions,
   importQuestionBank,
@@ -194,6 +196,13 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
   const [tests, setTests] = useState([]);
   const [options, setOptions] = useState([]);
   const [questionBank, setQuestionBank] = useState([]);
+  const [bankSyllabi, setBankSyllabi] = useState([]);
+  const [bankSyllabusId, setBankSyllabusId] = useState("");
+  const [bankChapterName, setBankChapterName] = useState("");
+  const [bankPickerOpen, setBankPickerOpen] = useState(false);
+  const [bankSelectedIds, setBankSelectedIds] = useState([]);
+  const [bankLoading, setBankLoading] = useState(false);
+  const [questionSourceMode, setQuestionSourceMode] = useState("custom");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [importingQuestions, setImportingQuestions] = useState(false);
@@ -251,6 +260,15 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
     Form.useWatch("batchIds", { form: reassignForm, preserve: true }) || EMPTY_ARRAY;
   const selectedQuestionLayout =
     Form.useWatch(["settings", "layout"], { form, preserve: true }) || "all_questions";
+  const selectedCourseId =
+    selectedCourse && typeof selectedCourse === "object"
+      ? selectedCourse._id
+      : selectedCourse;
+  const bankCourseId = useMemo(() => {
+    if (selectedCourseId) return String(selectedCourseId);
+    if (selectedCourseValues.length) return String(selectedCourseValues[0]);
+    return "";
+  }, [selectedCourseId, selectedCourseValues]);
   const submittedDetailAttempts = useMemo(
     () => detailAttempts.filter((attempt) => ["submitted", "auto_submitted", "graded"].includes(attempt.status)),
     [detailAttempts],
@@ -488,19 +506,30 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
 
   useEffect(() => {
     const loadBank = async () => {
-      if (!selectedCourse) {
+      if (!bankCourseId) {
         setQuestionBank([]);
+        setBankSyllabi([]);
+        setBankSyllabusId("");
+        setBankChapterName("");
         return;
       }
       try {
-        const response = await getQuestionBank({ courseId: selectedCourse });
-        setQuestionBank(response.data || []);
+        const [syllabiResponse, questionsResponse] = await Promise.all([
+          getSyllabi({ courseId: bankCourseId }),
+          getQuestionBank({
+            courseId: bankCourseId,
+            syllabus: bankSyllabusId || undefined,
+            chapter: bankChapterName || undefined,
+          }),
+        ]);
+        setBankSyllabi(syllabiResponse.data || []);
+        setQuestionBank(questionsResponse.data || []);
       } catch {
         setQuestionBank([]);
       }
     };
     loadBank();
-  }, [selectedCourse]);
+  }, [bankCourseId, bankSyllabusId, bankChapterName]);
 
   const loadDetailAttempts = async (testId = detailTest?._id) => {
     if (!testId) {
@@ -535,10 +564,6 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
       ),
     [options],
   );
-  const selectedCourseId =
-    selectedCourse && typeof selectedCourse === "object"
-      ? selectedCourse._id
-      : selectedCourse;
   const selectedCourseIds = useMemo(
     () => [
       ...new Set(
@@ -1141,6 +1166,11 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
   };
 
   const addQuestion = (type = form.getFieldValue("allowedQuestionTypes")?.[0] || "mcq_single") => {
+    if (questions.length === 1 && !String(questions[0]?.questionText || "").trim()) {
+      setTeacherQuestionIndex(0);
+      setQuestions([emptyQuestion(0, type)]);
+      return;
+    }
     setTeacherQuestionIndex(questions.length);
     setQuestions((prev) => [...prev, emptyQuestion(prev.length, type)]);
   };
@@ -1177,22 +1207,94 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
 
   const importTemplate = () => {
     const workbook = XLSX.utils.book_new();
-    const sheet = XLSX.utils.json_to_sheet([
-      {
-        Question: "Which option is correct?",
-        Type: "mcq_single",
+    const selectedTypes = (form.getFieldValue("allowedQuestionTypes") || []).filter((type) =>
+      questionTypeOptions.some((option) => option.value === type),
+    );
+    const typesToInclude = selectedTypes.length ? selectedTypes : ["mcq_single"];
+
+    const templateRows = typesToInclude.map((questionType) => {
+      const commonRow = {
+        Question: "",
+        Type: questionType,
         Difficulty: "medium",
         Marks: 1,
-        "Option A": "Option 1",
-        "Option B": "Option 2",
+        "Option A": "",
+        "Option B": "",
         "Option C": "",
         "Option D": "",
-        "Correct Answer": "A",
+        "Correct Answer": "",
         "Model Answer": "",
-        Explanation: "Optional explanation",
-        Tags: "chapter-1, basics",
-      },
-    ]);
+        Explanation: "",
+        Tags: "",
+      };
+
+      if (questionType === "mcq_single") {
+        return {
+          ...commonRow,
+          Question: "Which option is correct?",
+          "Option A": "Option 1",
+          "Option B": "Option 2",
+          "Option C": "Option 3",
+          "Option D": "Option 4",
+          "Correct Answer": "A",
+        };
+      }
+      if (questionType === "mcq_multiple") {
+        return {
+          ...commonRow,
+          Question: "Which options are correct?",
+          "Option A": "Option 1",
+          "Option B": "Option 2",
+          "Option C": "Option 3",
+          "Option D": "Option 4",
+          "Correct Answer": "A, C",
+        };
+      }
+      if (questionType === "true_false") {
+        return {
+          ...commonRow,
+          Question: "This statement is true.",
+          "Option A": "True",
+          "Option B": "False",
+          "Correct Answer": "True",
+        };
+      }
+      if (questionType === "short_answer") {
+        return {
+          ...commonRow,
+          Question: "Write a short answer.",
+          "Model Answer": "Expected short answer",
+        };
+      }
+      if (questionType === "long_answer") {
+        return {
+          ...commonRow,
+          Question: "Write a detailed answer.",
+          "Model Answer": "Expected answer or marking guideline",
+        };
+      }
+      return {
+        ...commonRow,
+        Question: "Complete the blank: The capital is ____. ",
+        "Model Answer": "Islamabad",
+      };
+    });
+
+    const sheet = XLSX.utils.json_to_sheet(templateRows);
+    sheet["!cols"] = [
+      { wch: 42 },
+      { wch: 18 },
+      { wch: 12 },
+      { wch: 10 },
+      { wch: 18 },
+      { wch: 18 },
+      { wch: 18 },
+      { wch: 18 },
+      { wch: 22 },
+      { wch: 32 },
+      { wch: 28 },
+      { wch: 20 },
+    ];
     XLSX.utils.book_append_sheet(workbook, sheet, "Questions");
     XLSX.writeFile(workbook, "test-studio-question-template.xlsx");
   };
@@ -1994,10 +2096,130 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
     );
   };
 
+  const openQuestionBankPicker = async () => {
+    if (!bankCourseId) {
+      message.warning("Select a test course before choosing questions.");
+      return;
+    }
+    const courseId = bankCourseId;
+    setBankSyllabusId("");
+    setBankChapterName("");
+    setBankSelectedIds([]);
+    setBankLoading(true);
+    setQuestionSourceMode("bank");
+    try {
+      const [syllabiResponse, questionsResponse] = await Promise.all([
+        getSyllabi({ courseId }),
+        getQuestionBank({ courseId }),
+      ]);
+      setBankSyllabi(syllabiResponse.data || []);
+      setQuestionBank(questionsResponse.data || []);
+    } catch (error) {
+      message.error(error.message || "Failed to load the Question Bank.");
+      setQuestionBank([]);
+    } finally {
+      setBankLoading(false);
+    }
+  };
+
+  const loadBankQuestionsByFilter = async (syllabusId = "", chapterName = "") => {
+    if (!bankCourseId) return;
+    const courseId = bankCourseId;
+    setBankLoading(true);
+    try {
+      const response = await getQuestionBank({
+        courseId,
+        syllabus: syllabusId || undefined,
+        chapter: chapterName || undefined,
+      });
+      setQuestionBank(response.data || []);
+    } catch (error) {
+      message.error(error.message || "Failed to load filtered questions.");
+      setQuestionBank([]);
+    } finally {
+      setBankLoading(false);
+    }
+  };
+
+  const appendSelectedBankQuestions = () => {
+    if (!bankSelectedIds.length) {
+      message.warning("Select at least one question.");
+      return;
+    }
+
+    const selectedBankQuestions = questionBank.filter((item) => bankSelectedIds.includes(item._id));
+    const existingBankIds = new Set(
+      questions.map((question) => question.bankQuestion).filter(Boolean),
+    );
+    const newQuestions = selectedBankQuestions
+      .filter((item) => !existingBankIds.has(item._id))
+      .map((item, index) => ({
+        bankQuestion: item._id,
+        order: questions.length + index,
+        questionType: item.questionType,
+        difficulty: item.difficulty,
+        questionText: item.questionText,
+        options: item.options,
+        correctAnswers: item.correctAnswers,
+        modelAnswer: item.modelAnswer,
+        explanation: item.explanation,
+        marks: item.defaultMarks || 1,
+        tags: item.tags || [],
+      }));
+
+    if (!newQuestions.length) {
+      message.info("The selected questions are already in this test.");
+      setBankPickerOpen(false);
+      return;
+    }
+
+    const withoutPlaceholder =
+      questions.length === 1 && !String(questions[0]?.questionText || "").trim()
+        ? []
+        : questions;
+    const numberedQuestions = newQuestions.map((question, index) => ({
+      ...question,
+      order: withoutPlaceholder.length + index,
+    }));
+
+    setQuestions([...withoutPlaceholder, ...numberedQuestions]);
+    setTeacherQuestionIndex(0);
+    form.setFieldValue(["settings", "layout"], "all_questions");
+    setBankPickerOpen(false);
+    setQuestionSourceMode("custom");
+    setBankSelectedIds([]);
+    message.success(
+      `${newQuestions.length} question${newQuestions.length === 1 ? "" : "s"} added to the test.`,
+    );
+  };
+
+  const addQuestionMenu = {
+    items: [
+      {
+        key: "custom",
+        label: "Add Custom Question",
+      },
+      {
+        key: "bank",
+        label: "Take from Question Bank",
+      },
+    ],
+    onClick: ({ key }) => {
+      if (key === "custom") {
+        setQuestionSourceMode("custom");
+        addQuestion();
+      } else {
+        openQuestionBankPicker();
+      }
+    },
+  };
+
   const renderQuestionsStep = () => (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
-        <Button icon={<PlusOutlined />} onClick={() => addQuestion()}>Add Question</Button>
+        <Dropdown menu={addQuestionMenu} trigger={["click"]}>
+          <Button icon={<PlusOutlined />}>Add Question</Button>
+        </Dropdown>
         <Button onClick={() => setPaperPreviewOpen(true)}>Preview Question Paper</Button>
         <Button icon={<FileExcelOutlined />} onClick={importTemplate}>Download Import Template</Button>
         <Upload
@@ -2008,69 +2230,124 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
           <Button icon={<FileExcelOutlined />} loading={importingQuestions}>Import Questions</Button>
         </Upload>
       </div>
-      {questionBank.length ? (
-        <Card title="Question Bank" className="rounded-2xl">
-          <div className="flex flex-wrap gap-2">
-            {questionBank.slice(0, 12).map((item) => (
+      {questionSourceMode === "bank" ? (
+        <Card
+          title="Select Questions from Question Bank"
+          className="rounded-2xl"
+          extra={
+            <div className="flex gap-2">
+              <Button onClick={() => setQuestionSourceMode("custom")}>Back to Custom Questions</Button>
               <Button
-                key={item._id}
-                size="small"
-                onClick={() => {
-                  setTeacherQuestionIndex(questions.length);
-                  setQuestions((prev) => [
-                    ...prev, {
-                      bankQuestion: item._id,
-                      questionType: item.questionType,
-                      difficulty: item.difficulty,
-                      questionText: item.questionText,
-                      options: item.options,
-                      correctAnswers: item.correctAnswers,
-                      modelAnswer: item.modelAnswer,
-                      explanation: item.explanation,
-                      marks: item.defaultMarks || 1,
-                      tags: item.tags || [],
-                    },
-                  ]);
-                }}
+                type="primary"
+                disabled={!bankSelectedIds.length}
+                onClick={appendSelectedBankQuestions}
               >
-                Reuse: {item.questionText.slice(0, 40)}
+                Add {bankSelectedIds.length} Selected
               </Button>
-            ))}
+            </div>
+          }
+        >
+          <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+            <Select
+              allowClear
+              size="large"
+              placeholder="Select syllabus"
+              value={bankSyllabusId || undefined}
+              options={bankSyllabi.map((item) => ({ value: item._id, label: item.title }))}
+              onChange={(value) => {
+                setBankSyllabusId(value || "");
+                setBankChapterName("");
+                setBankSelectedIds([]);
+                loadBankQuestionsByFilter(value || "", "");
+              }}
+            />
+            <Select
+              allowClear
+              size="large"
+              placeholder="Select chapter"
+              value={bankChapterName || undefined}
+              options={(bankSyllabi.find((item) => item._id === bankSyllabusId)?.chapters || [])
+                .map((chapter) => ({ value: chapter.title, label: chapter.title }))}
+              onChange={(value) => {
+                setBankChapterName(value || "");
+                setBankSelectedIds([]);
+                loadBankQuestionsByFilter(bankSyllabusId, value || "");
+              }}
+              disabled={!bankSyllabusId}
+            />
           </div>
+          <Table
+            rowKey="_id"
+            size="small"
+            loading={bankLoading}
+            pagination={{ pageSize: 8 }}
+            dataSource={questionBank}
+            rowSelection={{
+              selectedRowKeys: bankSelectedIds,
+              onChange: (selectedKeys) => setBankSelectedIds(selectedKeys),
+            }}
+            locale={{
+              emptyText: (
+                <Empty
+                  description={
+                    bankSyllabusId
+                      ? bankChapterName
+                        ? "No questions available for this syllabus and chapter."
+                        : "No questions available for this syllabus."
+                      : "No questions are available in the Question Bank for this course."
+                  }
+                />
+              ),
+            }}
+            columns={[
+              { title: "Question", dataIndex: "questionText", ellipsis: true },
+              {
+                title: "Type",
+                dataIndex: "questionType",
+                width: 180,
+                render: (value) =>
+                  questionTypeOptions.find((item) => item.value === value)?.label || value,
+              },
+              { title: "Difficulty", dataIndex: "difficulty", width: 110 },
+              { title: "Marks", dataIndex: "defaultMarks", width: 80 },
+            ]}
+          />
         </Card>
       ) : null}
-      <div className="space-y-4">
-        {selectedQuestionLayout === "one_by_one" ? (
-          <>
-            {questions[teacherQuestionIndex]
-              ? renderQuestionEditor(questions[teacherQuestionIndex], teacherQuestionIndex)
-              : <Empty description="Add a question to begin" />}
-            {questions.length > 0 ? (
-              <div className="flex items-center justify-between">
-                <Button
-                  disabled={teacherQuestionIndex === 0}
-                  onClick={() => setTeacherQuestionIndex((index) => Math.max(0, index - 1))}
-                >
-                  Previous
-                </Button>
-                <span className="text-sm text-slate-500">
-                  Question {teacherQuestionIndex + 1} of {questions.length}
-                </span>
-                <Button
-                  disabled={teacherQuestionIndex >= questions.length - 1}
-                  onClick={() =>
-                    setTeacherQuestionIndex((index) => Math.min(questions.length - 1, index + 1))
-                  }
-                >
-                  Next
-                </Button>
-              </div>
-            ) : null}
-          </>
-        ) : (
-          questions.map((question, index) => renderQuestionEditor(question, index))
-        )}
-      </div>
+      {questionSourceMode === "custom" ? (
+        <div className="space-y-4">
+          {selectedQuestionLayout === "one_by_one" ? (
+            <>
+              {questions[teacherQuestionIndex]
+                ? renderQuestionEditor(questions[teacherQuestionIndex], teacherQuestionIndex)
+                : <Empty description="Add a question to begin" />}
+              {questions.length > 0 ? (
+                <div className="flex items-center justify-between">
+                  <Button
+                    disabled={teacherQuestionIndex === 0}
+                    onClick={() => setTeacherQuestionIndex((index) => Math.max(0, index - 1))}
+                  >
+                    Previous
+                  </Button>
+                  <span className="text-sm text-slate-500">
+                    Question {teacherQuestionIndex + 1} of {questions.length}
+                  </span>
+                  <Button
+                    disabled={teacherQuestionIndex >= questions.length - 1}
+                    onClick={() =>
+                      setTeacherQuestionIndex((index) => Math.min(questions.length - 1, index + 1))
+                    }
+                  >
+                    Next
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            questions.map((question, index) => renderQuestionEditor(question, index))
+          )}
+        </div>
+      ) : null}
       <Modal
         title={`Question Paper Preview - ${selectedQuestionLayout === "one_by_one" ? "One question at a time" : "All questions"}`}
         open={paperPreviewOpen}
@@ -3295,6 +3572,101 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
             </Card>
           </div>
         ) : null}
+      </Modal>
+
+      <Modal
+        open={bankPickerOpen}
+        title="Take Questions from Question Bank"
+        onCancel={() => {
+          setBankPickerOpen(false);
+          setBankSelectedIds([]);
+        }}
+        onOk={appendSelectedBankQuestions}
+        okText={`Add ${bankSelectedIds.length} Question${bankSelectedIds.length === 1 ? "" : "s"}`}
+        okButtonProps={{ disabled: !bankSelectedIds.length }}
+        width={900}
+        centered
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <Select
+              allowClear
+              size="large"
+              placeholder="Select syllabus"
+              value={bankSyllabusId || undefined}
+              options={bankSyllabi.map((item) => ({ value: item._id, label: item.title }))}
+              onChange={(value) => {
+                setBankSyllabusId(value || "");
+                setBankChapterName("");
+                setBankSelectedIds([]);
+                loadBankQuestionsByFilter(value || "", "");
+              }}
+            />
+            <Select
+              allowClear
+              size="large"
+              placeholder="Select chapter"
+              value={bankChapterName || undefined}
+              options={(bankSyllabi.find((item) => item._id === bankSyllabusId)?.chapters || [])
+                .map((chapter) => ({ value: chapter.title, label: chapter.title }))}
+              onChange={(value) => {
+                setBankChapterName(value || "");
+                setBankSelectedIds([]);
+                loadBankQuestionsByFilter(bankSyllabusId, value || "");
+              }}
+              disabled={!bankSyllabusId}
+            />
+          </div>
+
+          <Table
+            rowKey="_id"
+            size="small"
+            loading={bankLoading}
+            pagination={{ pageSize: 8 }}
+            dataSource={questionBank}
+            rowSelection={{
+              selectedRowKeys: bankSelectedIds,
+              onChange: (selectedKeys) => setBankSelectedIds(selectedKeys),
+            }}
+            locale={{
+              emptyText: (
+                <Empty
+                  description={
+                    bankSyllabusId
+                      ? bankChapterName
+                        ? "No questions available for this syllabus and chapter."
+                        : "No questions available for this syllabus."
+                      : "No questions are available in the Question Bank for this course."
+                  }
+                />
+              ),
+            }}
+            columns={[
+              {
+                title: "Question",
+                dataIndex: "questionText",
+                ellipsis: true,
+              },
+              {
+                title: "Type",
+                dataIndex: "questionType",
+                width: 180,
+                render: (value) =>
+                  questionTypeOptions.find((item) => item.value === value)?.label || value,
+              },
+              {
+                title: "Difficulty",
+                dataIndex: "difficulty",
+                width: 110,
+              },
+              {
+                title: "Marks",
+                dataIndex: "defaultMarks",
+                width: 80,
+              },
+            ]}
+          />
+        </div>
       </Modal>
 
       {renderReassignModal()}

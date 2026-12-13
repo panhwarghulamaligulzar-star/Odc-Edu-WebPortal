@@ -153,6 +153,69 @@ export const deleteTest = async (id) => {
   }
 };
 
+export const getSyllabi = async (params = {}) => {
+  try {
+    const response = await api.get("/test-studio/syllabi", { params });
+    return response.data;
+  } catch (error) {
+    throw error.response?.data || { message: "Something went wrong" };
+  }
+};
+
+export const saveSyllabus = async (payload) => {
+  try {
+    const response = await api.post("/test-studio/syllabi", payload);
+    return response.data;
+  } catch (error) {
+    throw error.response?.data || { message: "Something went wrong" };
+  }
+};
+
+export const updateSyllabus = async (id, payload) => {
+  try {
+    const response = await api.put(`/test-studio/syllabi/${id}`, payload);
+    return response.data;
+  } catch (error) {
+    throw error.response?.data || { message: "Something went wrong" };
+  }
+};
+
+export const deleteSyllabus = async (id) => {
+  try {
+    const response = await api.delete(`/test-studio/syllabi/${id}`);
+    return response.data;
+  } catch (error) {
+    throw error.response?.data || { message: "Something went wrong" };
+  }
+};
+
+export const saveQuestionBankItem = async (payload) => {
+  try {
+    const response = await api.post("/test-studio/question-bank/questions", payload);
+    return response.data;
+  } catch (error) {
+    throw error.response?.data || { message: "Something went wrong" };
+  }
+};
+
+export const updateQuestionBankItem = async (id, payload) => {
+  try {
+    const response = await api.put(`/test-studio/question-bank/questions/${id}`, payload);
+    return response.data;
+  } catch (error) {
+    throw error.response?.data || { message: "Something went wrong" };
+  }
+};
+
+export const deleteQuestionBankItem = async (id) => {
+  try {
+    const response = await api.delete(`/test-studio/question-bank/questions/${id}`);
+    return response.data;
+  } catch (error) {
+    throw error.response?.data || { message: "Something went wrong" };
+  }
+};
+
 export const getQuestionBank = async (params = {}) => {
   try {
     const response = await api.get("/test-studio/question-bank", { params });
@@ -162,12 +225,14 @@ export const getQuestionBank = async (params = {}) => {
   }
 };
 
-export const importQuestionBank = async ({ file, courseId, topic }) => {
+export const importQuestionBank = async ({ file, courseId, topic, syllabusId, chapter }) => {
   try {
     const formData = new FormData();
     formData.append("file", file);
     formData.append("courseId", courseId);
     if (topic) formData.append("topic", topic);
+    if (syllabusId) formData.append("syllabusId", syllabusId);
+    if (chapter) formData.append("chapter", chapter);
     const response = await api.post("/test-studio/question-bank/import", formData, {
       headers: { "Content-Type": "multipart/form-data" },
     });

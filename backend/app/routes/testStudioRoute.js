@@ -28,6 +28,13 @@ import {
   updateTeacherPaperHeader,
   updateTest,
   updateTestPaperHeader,
+  getSylabi,
+  saveSyllabus,
+  updateSyllabus,
+  deleteSyllabus,
+  saveQuestionBankItem,
+  updateQuestionBankItem,
+  deleteQuestionBankItem,
 } from "../controller/testStudioController.js";
 
 const router = express.Router();
@@ -61,7 +68,14 @@ router.post("/tests/:id/reassign-remaining", authorize("test_studio", "approve")
 router.put("/tests/:id/paper-header", authorize("test_studio", "update"), updateTestPaperHeader);
 router.post("/tests/:id/duplicate", authorize("test_studio", "create"), duplicateTest);
 router.delete("/tests/:id", authorize("test_studio", "delete"), deleteTest);
+router.get("/syllabi", authorize("test_studio", "view"), getSylabi);
+router.post("/syllabi", authorize("test_studio", "create"), saveSyllabus);
+router.put("/syllabi/:id", authorize("test_studio", "update"), updateSyllabus);
+router.delete("/syllabi/:id", authorize("test_studio", "delete"), deleteSyllabus);
 router.get("/question-bank", authorize("test_studio", "view"), getQuestionBank);
+router.post("/question-bank/questions", authorize("test_studio", "create"), saveQuestionBankItem);
+router.put("/question-bank/questions/:id", authorize("test_studio", "update"), updateQuestionBankItem);
+router.delete("/question-bank/questions/:id", authorize("test_studio", "delete"), deleteQuestionBankItem);
 router.post(
   "/question-bank/import",
   authorize("test_studio", "import"),
