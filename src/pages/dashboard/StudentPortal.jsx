@@ -874,7 +874,11 @@ const StudentPortal = () => {
             <div>
               <h2 className="module-title !text-[20px]">{activePaper.title}</h2>
               <p className="module-subtitle">{activePaper.instructions || "Answer all questions carefully."}</p>
-              {activePaper.attemptsAllowed > 1 ? (
+              {activePaper.isDemo ? (
+                <p className="mt-1 text-xs font-medium text-cyan-700">
+                  Demo / practice test · You can replay this test as often as you like.
+                </p>
+              ) : activePaper.attemptsAllowed > 1 ? (
                 <p className="mt-1 text-xs text-slate-500">
                   Attempt {activePaper.attemptsUsed || 1} of {activePaper.attemptsAllowed}
                 </p>
@@ -980,11 +984,15 @@ const StudentPortal = () => {
     if (activePaper) return renderTestPaper();
 
     const completedStatuses = ["submitted", "auto_submitted", "graded", "expired"];
+    const demoTests = studentTests.filter((test) => test.isDemo);
     const completedTests = studentTests.filter((test) =>
-      completedStatuses.includes(test.attempt?.status),
+      !test.isDemo && completedStatuses.includes(test.attempt?.status),
     );
     const upcomingTests = studentTests.filter(
-      (test) => !completedStatuses.includes(test.attempt?.status) && test.status !== "completed",
+      (test) =>
+        !test.isDemo &&
+        !completedStatuses.includes(test.attempt?.status) &&
+        test.status !== "completed",
     );
 
     const columns = [
@@ -1018,8 +1026,14 @@ const StudentPortal = () => {
         key: "timing",
         render: (_, test) => (
           <div className="text-[12px] text-slate-600">
-            <div>{test.schedule?.startAt ? dayjs(test.schedule.startAt).format("DD MMM YYYY, hh:mm A") : "Not set"}</div>
-            <div>{test.schedule?.endAt ? dayjs(test.schedule.endAt).format("DD MMM YYYY, hh:mm A") : ""}</div>
+            {test.isDemo ? (
+              <div className="font-medium text-cyan-700">Available anytime</div>
+            ) : (
+              <>
+                <div>{test.schedule?.startAt ? dayjs(test.schedule.startAt).format("DD MMM YYYY, hh:mm A") : "Not set"}</div>
+                <div>{test.schedule?.endAt ? dayjs(test.schedule.endAt).format("DD MMM YYYY, hh:mm A") : ""}</div>
+              </>
+            )}
           </div>
         ),
       },
@@ -1027,6 +1041,7 @@ const StudentPortal = () => {
         title: "Status",
         key: "status",
         render: (_, test) => {
+          if (test.isDemo) return <Tag color="cyan">Demo / Practice</Tag>;
           if (["submitted", "auto_submitted", "graded"].includes(test.attempt?.status)) return <Tag color="green">Submitted</Tag>;
           if (test.status === "live") return <Tag color="green">Live</Tag>;
           if (test.status === "completed") return <Tag color="purple">Completed</Tag>;
@@ -1037,6 +1052,17 @@ const StudentPortal = () => {
         title: "Action",
         key: "action",
         render: (_, test) => {
+          if (test.isDemo && test.canStart) {
+            return (
+              <Button
+                type="primary"
+                className="!bg-primary !border-primary"
+                onClick={() => startTest(test)}
+              >
+                {test.canResume ? "Resume Practice" : "Start / Practice Again"}
+              </Button>
+            );
+          }
           if (test.canStart) {
             return (
               <Button
@@ -1161,6 +1187,23 @@ const StudentPortal = () => {
                 />
               ) : (
                 <Empty description={testsLoading ? "Loading tests..." : "No completed tests yet"} />
+              ),
+            },
+            {
+              key: "demo",
+              label: `Demo / Practice Tests (${demoTests.length})`,
+              children: demoTests.length ? (
+                <Table
+                  rowKey="_id"
+                  loading={testsLoading}
+                  dataSource={demoTests}
+                  columns={columns}
+                  pagination={false}
+                  scroll={{ x: "max-content" }}
+                  className="student-portal-table custom-pagination-table"
+                />
+              ) : (
+                <Empty description={testsLoading ? "Loading tests..." : "No demo / practice tests available"} />
               ),
             },
           ]}

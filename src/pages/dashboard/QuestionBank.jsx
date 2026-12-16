@@ -23,6 +23,9 @@ import {
   UploadOutlined,
 } from "@ant-design/icons";
 import * as XLSX from "xlsx";
+import dayjs from "dayjs";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 import { useModulePermissions } from "../../hooks/usePermissions";
 import {
   deleteQuestionBankItem,
@@ -348,6 +351,100 @@ const QuestionBank = () => {
     XLSX.writeFile(workbook, "question-bank-template.xlsx");
   };
 
+  const downloadQuestionNotesPdf = () => {
+    if (!selectedSyllabus || !chapterName) {
+      message.warning("Select a syllabus and chapter first.");
+      return;
+    }
+    if (!questions.length) {
+      message.info("There are no questions in this chapter to export.");
+      return;
+    }
+
+    try {
+      const courseName =
+        courseOptions.find((option) => option.value === courseId)?.label || "Course";
+      const doc = new jsPDF({ unit: "mm", format: "a4" });
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const correctAnswersFor = (question) => {
+        const answerKeys = new Set((question.correctAnswers || []).map((answer) => String(answer).toLowerCase()));
+        return (question.options || []).filter((option, index) =>
+          option.isCorrect ||
+          answerKeys.has(String(option._id || "").toLowerCase()) ||
+          answerKeys.has(String.fromCharCode(97 + index)) ||
+          answerKeys.has(String(option.text || "").toLowerCase()),
+        );
+      };
+
+      doc.setProperties({
+        title: `${selectedSyllabus.title} - ${chapterName} Question Notes`,
+        subject: "Question Bank notes",
+      });
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(17);
+      doc.text("Question Bank Notes", 14, 17);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.text(`Course: ${courseName}`, 14, 25);
+      doc.text(`Syllabus: ${selectedSyllabus.title}`, 14, 31);
+      doc.text(`Chapter: ${chapterName}`, 14, 37);
+      doc.text(`Questions: ${questions.length}`, pageWidth - 14, 25, { align: "right" });
+      doc.text(`Generated: ${dayjs().format("DD MMM YYYY, hh:mm A")}`, pageWidth - 14, 31, { align: "right" });
+
+      autoTable(doc, {
+        startY: 43,
+        margin: { left: 14, right: 14 },
+        head: [["#", "Question and options", "Answers / notes", "Marks"]],
+        body: questions.map((question, index) => {
+          const correctOptions = correctAnswersFor(question);
+          const optionLines = (question.options || []).map(
+            (option, optionIndex) =>
+              `${String.fromCharCode(65 + optionIndex)}. ${option.text || ""}`,
+          );
+          const noteLines = [
+            `Type: ${questionTypeOptions.find((item) => item.value === question.questionType)?.label || question.questionType}`,
+            `Difficulty: ${question.difficulty || "medium"}`,
+            correctOptions.length
+              ? `Correct: ${correctOptions.map((option) => option.text).join(", ")}`
+              : "",
+            question.modelAnswer ? `Model answer: ${question.modelAnswer}` : "",
+            question.explanation ? `Explanation: ${question.explanation}` : "",
+          ].filter(Boolean);
+
+          return [
+            String(index + 1),
+            [question.questionText, ...optionLines].filter(Boolean).join("\n"),
+            noteLines.join("\n"),
+            String(question.defaultMarks || 1),
+          ];
+        }),
+        theme: "grid",
+        styles: {
+          font: "helvetica",
+          fontSize: 9,
+          cellPadding: 3,
+          overflow: "linebreak",
+          valign: "top",
+        },
+        headStyles: { fillColor: [1, 19, 76] },
+        columnStyles: {
+          0: { cellWidth: 10, halign: "center" },
+          1: { cellWidth: 80 },
+          2: { cellWidth: 72 },
+          3: { cellWidth: 20, halign: "center" },
+        },
+      });
+
+      const filePart = `${selectedSyllabus.title}-${chapterName}`
+        .replace(/[^a-zA-Z0-9._-]+/g, "-")
+        .replace(/\s+/g, "-");
+      doc.save(`question-notes-${filePart}.pdf`);
+    } catch (error) {
+      console.error("Failed to export Question Bank notes PDF", error);
+      message.error("Could not create the Question Bank PDF.");
+    }
+  };
+
   const importExcel = async (file) => {
     if (!courseId || !syllabusId || !chapterName) {
       message.warning("Select course, syllabus, and chapter first.");
@@ -478,6 +575,13 @@ const QuestionBank = () => {
           </Button>
           <Button icon={<DownloadOutlined />} disabled={!chapterName} onClick={downloadTemplate}>
             Download Excel Template
+          </Button>
+          <Button
+            icon={<DownloadOutlined />}
+            disabled={!chapterName || !questions.length}
+            onClick={downloadQuestionNotesPdf}
+          >
+            Download Notes PDF
           </Button>
           <Upload accept=".xlsx,.xls,.csv" beforeUpload={importExcel} showUploadList={false}>
             <Button icon={<UploadOutlined />} disabled={!chapterName}>

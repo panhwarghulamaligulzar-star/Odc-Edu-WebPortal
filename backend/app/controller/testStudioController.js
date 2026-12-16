@@ -184,10 +184,11 @@ const serializeStudentTest = (test, attempt = null, now = new Date(), attemptsUs
   const usedAttempts = attemptsUsed ?? Number(attempt?.attemptsUsed ?? 0);
   const canStart =
     canResume ||
+    Boolean(plain.isDemo && !plain.schedule?.isPaused) ||
     (status === "live" &&
       !plain.schedule?.isPaused &&
       (!endAt || now < endAt) &&
-      usedAttempts < settings.attemptsAllowed);
+      (plain.isDemo || usedAttempts < settings.attemptsAllowed));
   const resultVisible =
     settings.resultVisibility === "immediate" ||
     (settings.resultVisibility === "after_publish" && Boolean(plain.resultsPublished));
@@ -201,6 +202,7 @@ const serializeStudentTest = (test, attempt = null, now = new Date(), attemptsUs
     course: plain.course,
     courses: plain.courses?.length ? plain.courses : [plain.course],
     teacher: plain.teacherUser,
+    isDemo: Boolean(plain.isDemo),
     totalMarks: plain.totalMarks,
     passingMarks: plain.passingMarks,
     passingPercentage: plain.passingPercentage,
@@ -385,7 +387,7 @@ const buildTestPayload = (body = {}, currentTest = null) => {
   };
 };
 
-const validatePublishable = (payload) => {
+const validatePublishable = (payload, isDemo = false) => {
   const errors = [];
   const now = new Date();
   const questionMarks = payload.questions.reduce((sum, question) => sum + Number(question.marks || 0), 0);
@@ -393,12 +395,14 @@ const validatePublishable = (payload) => {
   if (!payload.courses?.length || !payload.course) errors.push("At least one course is required.");
   if (!payload.questions.length) errors.push("At least one question is required.");
   if (!payload.assignedBatches.length) errors.push("At least one batch is required.");
-  if (!payload.schedule.startAt || !payload.schedule.endAt) errors.push("Start and end time are required.");
+  if (!isDemo && (!payload.schedule.startAt || !payload.schedule.endAt)) {
+    errors.push("Start and end time are required.");
+  }
   if (!Number.isFinite(payload.schedule.durationMinutes) || payload.schedule.durationMinutes < 1) {
     errors.push("Test duration must be at least 1 minute.");
   }
-  if (payload.schedule.startAt && payload.schedule.startAt <= now) errors.push("Schedule start time must be in the future.");
-  if (payload.schedule.startAt && payload.schedule.endAt && payload.schedule.endAt <= payload.schedule.startAt) {
+  if (!isDemo && payload.schedule.startAt && payload.schedule.startAt <= now) errors.push("Schedule start time must be in the future.");
+  if (!isDemo && payload.schedule.startAt && payload.schedule.endAt && payload.schedule.endAt <= payload.schedule.startAt) {
     errors.push("End time must be after start time.");
   }
   if (Number(payload.totalMarks || 0) !== Number(questionMarks || 0)) {
@@ -727,7 +731,8 @@ export const startMyStudentTest = async (req, res) => {
       now < new Date(attempt.expiresAt);
     if (
       test.schedule?.isPaused ||
-      (!canResumeAttempt &&
+      (!test.isDemo &&
+        !canResumeAttempt &&
         (status !== "live" || (startAt && now < startAt) || (endAt && now >= endAt)))
     ) {
       return res.status(400).json({ success: false, message: "Test paper is available only during the selected test time." });
@@ -747,9 +752,12 @@ export const startMyStudentTest = async (req, res) => {
         status: "in_progress",
         attemptsUsed: 1,
       });
-    } else if (attempt.status !== "in_progress") {
+    } else if (
+      attempt.status !== "in_progress" ||
+      (test.isDemo && !canResumeAttempt)
+    ) {
       const attemptsAllowed = Math.max(1, Number(test.settings?.attemptsAllowed || 1));
-      if (Number(attempt.attemptsUsed ?? 0) >= attemptsAllowed) {
+      if (!test.isDemo && Number(attempt.attemptsUsed ?? 0) >= attemptsAllowed) {
         return res.status(400).json({ success: false, message: "You have used all attempts allowed for this test." });
       }
       attempt.startedAt = now;
@@ -942,14 +950,46 @@ export const submitMyStudentTest = async (req, res) => {
       };
     });
     const grading = gradeTestAttempt(test.toObject(), answersToGrade);
+    const completedStatus = req.body?.autoSubmitted || (endAt && now > endAt)
+      ? "auto_submitted"
+      : "submitted";
+    if (test.isDemo) {
+      attempt.startedAt = null;
+      attempt.expiresAt = null;
+      attempt.submittedAt = null;
+      attempt.status = "not_started";
+      attempt.attemptsUsed = 0;
+      attempt.answers = [];
+      attempt.score = 0;
+      attempt.percentage = 0;
+      attempt.passed = false;
+      await attempt.save();
+
+      return res.status(200).json({
+        success: true,
+        message: "Practice complete. You can start this demo test again whenever you are ready.",
+        data: {
+          attemptId: attempt._id,
+          status: completedStatus,
+          resultVisible: true,
+          score: grading.score,
+          percentage: grading.percentage,
+          passed: grading.passed,
+          passingMarks: Number(test.passingMarks || 0),
+          totalMarks: Number(test.totalMarks || 0),
+          position: null,
+          participantCount: 0,
+          isDemo: true,
+        },
+      });
+    }
+
     attempt.answers = grading.answers;
     attempt.score = grading.score;
     attempt.percentage = grading.percentage;
     attempt.passed = grading.passed;
     attempt.submittedAt = now;
-    attempt.status = req.body?.autoSubmitted || (endAt && now > endAt)
-      ? "auto_submitted"
-      : "submitted";
+    attempt.status = completedStatus;
     await attempt.save();
 
     const completedAttempts = await TestAttempt.find({
@@ -1173,6 +1213,7 @@ export const getStudentTestHistory = async (req, res) => {
     );
     const tests = await Test.find({
       isDeleted: false,
+      isDemo: { $ne: true },
       status: { $nin: ["draft", "cancelled"] },
       "assignedBatches.batch": { $in: Array.from(batchesById.keys()) },
       $or: [
@@ -1430,7 +1471,7 @@ export const updateTest = async (req, res) => {
     if (!(req.currentUser?.isSuperAdmin || req.user?.isSuperAdmin) && String(test.teacherUser) !== String(getUserId(req))) {
       return res.status(403).json({ success: false, message: "You can only edit your own tests." });
     }
-    if (["live", "completed"].includes(test.status)) {
+    if (!test.isDemo && ["live", "completed"].includes(test.status)) {
       return res.status(400).json({ success: false, message: "Started tests only allow limited edits in a later phase." });
     }
 
@@ -1463,9 +1504,17 @@ export const publishTest = async (req, res) => {
     if (!(req.currentUser?.isSuperAdmin || req.user?.isSuperAdmin) && String(test.teacherUser) !== String(getUserId(req))) {
       return res.status(403).json({ success: false, message: "You can only publish your own tests." });
     }
-    const errors = validatePublishable(test.toObject());
+    const isDemo = req.body?.isDemo === true;
+    const errors = validatePublishable(test.toObject(), isDemo);
     if (errors.length) return res.status(400).json({ success: false, message: errors.join(" ") });
     const before = test.toObject();
+    test.isDemo = isDemo;
+    if (isDemo) {
+      test.schedule.startAt = null;
+      test.schedule.endAt = null;
+      test.schedule.isPaused = false;
+      test.schedule.pausedAt = null;
+    }
     test.status = computeLifecycleStatus({ ...test.toObject(), status: "scheduled" });
     if (test.status === "draft") test.status = "scheduled";
     test.publishedAt = new Date();

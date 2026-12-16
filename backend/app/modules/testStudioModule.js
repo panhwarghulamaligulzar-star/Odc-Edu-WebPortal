@@ -126,6 +126,7 @@ const testSchema = new mongoose.Schema(
     course: { type: String, ref: "Course", required: true, index: true },
     courses: [{ type: String, ref: "Course" }],
     teacherUser: { type: String, ref: "User", required: true, index: true },
+    isDemo: { type: Boolean, default: false, index: true },
     topic: { type: String, default: "", trim: true },
     allowedQuestionTypes: { type: [String], default: [] },
     sections: { type: [sectionSchema], default: [] },

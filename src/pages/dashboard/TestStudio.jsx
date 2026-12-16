@@ -209,6 +209,8 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
   const [formRevision, setFormRevision] = useState(0);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [editingTest, setEditingTest] = useState(null);
+  const [publishModeModalOpen, setPublishModeModalOpen] = useState(false);
+  const [quickPublishTest, setQuickPublishTest] = useState(null);
   const [currentStep, setCurrentStep] = useState(0);
   const [questions, setQuestions] = useState([emptyQuestion()]);
   const [teacherQuestionIndex, setTeacherQuestionIndex] = useState(0);
@@ -444,7 +446,12 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
     setLoading(true);
     try {
       const [testsResponse, optionsResponse] = await Promise.all([
-        setupMode ? Promise.resolve({ data: [] }) : getTests(filters),
+        setupMode
+          ? Promise.resolve({ data: [] })
+          : getTests({
+              ...filters,
+              status: filters.status === "demo" ? "all" : filters.status,
+            }),
         getTestStudioOptions(),
       ]);
       if (!setupMode) {
@@ -614,20 +621,24 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
   };
 
   const summary = useMemo(
-    () => ({
-      total: tests.length,
-      upcoming: tests.filter((test) => test.status === "scheduled").length,
-      live: tests.filter((test) => test.status === "live").length,
-      completed: tests.filter((test) => test.status === "completed").length,
-    }),
+    () => {
+      const realTests = tests.filter((test) => !test.isDemo);
+      return {
+        total: realTests.length,
+        upcoming: realTests.filter((test) => test.status === "scheduled").length,
+        live: realTests.filter((test) => test.status === "live").length,
+        completed: realTests.filter((test) => test.status === "completed").length,
+      };
+    },
     [tests],
   );
 
   const filteredTests = useMemo(() => {
     const keyword = filters.search.trim().toLowerCase();
-    if (!keyword) return tests;
-    return tests.filter((test) =>
-      [
+    return tests.filter((test) => {
+      if (filters.status === "demo" ? !test.isDemo : Boolean(test.isDemo)) return false;
+      if (!keyword) return true;
+      return [
         test.title,
         test.course?.courseName,
         ...(test.courses || []).map((course) => course?.courseName),
@@ -637,9 +648,9 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
         .filter(Boolean)
         .join(" ")
         .toLowerCase()
-        .includes(keyword),
-    );
-  }, [tests, filters.search]);
+        .includes(keyword);
+    });
+  }, [tests, filters.search, filters.status]);
 
   const openCreateWizard = () => {
     if (!canCreateTest) return message.warning("You do not have permission to create tests.");
@@ -869,7 +880,7 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
     return testId ? updateTest(testId, payload) : createTest(payload);
   };
 
-  const getPublishValidationIssues = () => {
+  const getPublishValidationIssues = (isDemo = false) => {
     const values = form.getFieldsValue(true);
     const nonEmptyQuestions = questions.filter((question) =>
       String(question.questionText || "").trim(),
@@ -890,17 +901,19 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
     if (Number(values.schedule?.durationMinutes || 0) < 1) {
       issues.push("Test duration must be at least 1 minute");
     }
-    if (!values.schedule?.startAt) issues.push("Start time is required");
-    if (!values.schedule?.endAt) issues.push("End time is required");
-    if (values.schedule?.startAt && values.schedule.startAt.isBefore(dayjs())) {
-      issues.push("Schedule must be in the future");
-    }
-    if (
-      values.schedule?.startAt &&
-      values.schedule?.endAt &&
-      !values.schedule.endAt.isAfter(values.schedule.startAt)
-    ) {
-      issues.push("End time must be after start time");
+    if (!isDemo) {
+      if (!values.schedule?.startAt) issues.push("Start time is required");
+      if (!values.schedule?.endAt) issues.push("End time is required");
+      if (values.schedule?.startAt && values.schedule.startAt.isBefore(dayjs())) {
+        issues.push("Schedule must be in the future");
+      }
+      if (
+        values.schedule?.startAt &&
+        values.schedule?.endAt &&
+        !values.schedule.endAt.isAfter(values.schedule.startAt)
+      ) {
+        issues.push("End time must be after start time");
+      }
     }
 
     return issues;
@@ -933,9 +946,30 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
     }
   };
 
-  const handlePublish = async () => {
-    const issues = getPublishValidationIssues();
+  const handlePublish = async (isDemo) => {
+    if (quickPublishTest) {
+      setSaving(true);
+      try {
+        await publishTest(quickPublishTest._id, { isDemo });
+        message.success(
+          isDemo
+            ? "Demo / practice test published for students."
+            : "Real test published successfully.",
+        );
+        setPublishModeModalOpen(false);
+        setQuickPublishTest(null);
+        await loadData();
+      } catch (error) {
+        message.error(error.message || "Failed to publish test");
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    const issues = getPublishValidationIssues(isDemo);
     if (issues.length) {
+      setPublishModeModalOpen(false);
       message.error(issues[0]);
       setCurrentStep(6);
       return;
@@ -945,8 +979,13 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
     try {
       const payload = buildPayload();
       const saveResponse = await restoreManualSave(payload);
-      await publishTest(saveResponse.data._id);
-      message.success("Test published successfully");
+      await publishTest(saveResponse.data._id, { isDemo });
+      message.success(
+        isDemo
+          ? "Demo / practice test published for students."
+          : "Real test published successfully.",
+      );
+      setPublishModeModalOpen(false);
       autoSaveTestIdRef.current = null;
       localStorage.removeItem(localDraftKey);
       setLocalRecoveryDraft(null);
@@ -962,6 +1001,44 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
       setSaving(false);
     }
   };
+
+  const renderPublishModeModal = () => (
+    <Modal
+      title="Choose how to publish this test"
+      open={publishModeModalOpen}
+      onCancel={() => {
+        setPublishModeModalOpen(false);
+        setQuickPublishTest(null);
+      }}
+      footer={null}
+      centered
+      destroyOnClose
+    >
+      <div className="space-y-4">
+        <p className="mb-0 text-sm text-slate-600">
+          Real tests follow the schedule. Demo / practice tests have lifetime access for the assigned students and can be replayed anytime.
+        </p>
+        <div className="flex flex-col justify-end gap-2 sm:flex-row">
+          <Button
+            loading={saving}
+            disabled={saving}
+            onClick={() => handlePublish(false)}
+          >
+            Publish as Real Test
+          </Button>
+          <Button
+            type="primary"
+            loading={saving}
+            disabled={saving}
+            className="!bg-primary !border-primary"
+            onClick={() => handlePublish(true)}
+          >
+            Publish as Demo / Practice
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
 
   const handleDeleteTest = async (test) => {
     try {
@@ -1118,6 +1195,7 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
   };
 
   const renderTimer = (test) => {
+    if (test.isDemo) return <Tag color="cyan">Available anytime</Tag>;
     if (test.status === "live") {
       const remainingMs = getRemainingMs(test);
       return (
@@ -1153,10 +1231,21 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
   };
 
   const handleNextStep = async () => {
+    if (currentStep === 2 && questionSourceMode === "bank" && bankSelectedIds.length) {
+      appendSelectedBankQuestions();
+    }
     setCurrentStep((prev) => prev + 1);
   };
 
   const handleStepChange = (step) => {
+    if (
+      step > currentStep &&
+      currentStep === 2 &&
+      questionSourceMode === "bank" &&
+      bankSelectedIds.length
+    ) {
+      appendSelectedBankQuestions();
+    }
     setCurrentStep(Math.max(0, Math.min(stepItems.length - 1, step)));
   };
 
@@ -2142,14 +2231,21 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
       return;
     }
 
-    const selectedBankQuestions = questionBank.filter((item) => bankSelectedIds.includes(item._id));
+    const selectedIds = new Set(bankSelectedIds.map(String));
+    const selectedBankQuestions = questionBank.filter((item) =>
+      selectedIds.has(String(item._id)),
+    );
+    if (!selectedBankQuestions.length) {
+      message.warning("The selected questions are no longer in the list. Refresh the Question Bank and select them again.");
+      return;
+    }
     const existingBankIds = new Set(
-      questions.map((question) => question.bankQuestion).filter(Boolean),
+      questions.map((question) => String(question.bankQuestion || "")).filter(Boolean),
     );
     const newQuestions = selectedBankQuestions
-      .filter((item) => !existingBankIds.has(item._id))
+      .filter((item) => !existingBankIds.has(String(item._id)))
       .map((item, index) => ({
-        bankQuestion: item._id,
+        bankQuestion: String(item._id),
         order: questions.length + index,
         questionType: item.questionType,
         difficulty: item.difficulty,
@@ -2177,7 +2273,12 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
       order: withoutPlaceholder.length + index,
     }));
 
-    setQuestions([...withoutPlaceholder, ...numberedQuestions]);
+    const updatedQuestions = [...withoutPlaceholder, ...numberedQuestions];
+    setQuestions(updatedQuestions);
+    form.setFieldValue(
+      "totalMarks",
+      updatedQuestions.reduce((total, question) => total + Number(question.marks || 0), 0),
+    );
     setTeacherQuestionIndex(0);
     form.setFieldValue(["settings", "layout"], "all_questions");
     setBankPickerOpen(false);
@@ -2407,19 +2508,22 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
   const renderScheduleStep = () => (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
       <div className="md:col-span-2">
+        <p className="mb-0 text-sm text-slate-500">
+          Real tests use the start and end times below. Demo / practice tests are published for lifetime access and do not require schedule dates.
+        </p>
         <Space wrap>
           <Button onClick={() => applyQuickSchedule(0)}>Today</Button>
           <Button onClick={() => applyQuickSchedule(1)}>Tomorrow</Button>
         </Space>
       </div>
-      <Form.Item name={["schedule", "startAt"]} label="Start Date & Time" rules={[{ required: true }]}>
+      <Form.Item name={["schedule", "startAt"]} label="Start Date & Time">
         <DatePicker
           showTime
           className="w-full"
           disabledDate={(current) => current && current < dayjs().startOf("day")}
         />
       </Form.Item>
-      <Form.Item name={["schedule", "endAt"]} label="End Date & Time" rules={[{ required: true }]}>
+      <Form.Item name={["schedule", "endAt"]} label="End Date & Time">
         <DatePicker
           showTime
           className="w-full"
@@ -2535,7 +2639,7 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
       String(question.questionText || "").trim(),
     );
     const questionMarks = nonEmptyQuestions.reduce((sum, question) => sum + Number(question.marks || 0), 0);
-    const issues = getPublishValidationIssues();
+    const issues = getPublishValidationIssues(true);
 
     return (
       <div className="space-y-4">
@@ -2593,6 +2697,7 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
     [renderBasicStep, renderFormatStep, renderQuestionsStep, renderScheduleStep, renderBatchStep, renderSettingsStep, renderReviewStep][currentStep]?.();
 
   const renderWizardPage = () => (
+    <>
     <div className="test-studio-modal space-y-5">
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -2615,10 +2720,19 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
             <Button type="primary" onClick={handleNextStep}>Next</Button>
           ) : null}
           <Button icon={<SaveOutlined />} loading={saving} onClick={handleSaveDraft}>Save Draft</Button>
-          <Button type="primary" icon={<SendOutlined />} loading={saving} onClick={handlePublish}>Publish</Button>
+          <Button
+            type="primary"
+            icon={<SendOutlined />}
+            loading={saving}
+            onClick={() => setPublishModeModalOpen(true)}
+          >
+            Publish
+          </Button>
         </div>
       </div>
     </div>
+    {renderPublishModeModal()}
+    </>
   );
 
   if (setupMode) {
@@ -2704,6 +2818,7 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
           <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
             <div>
               <h3 className="m-0 text-lg font-ArialBold text-primary">{detailTest.title}</h3>
+              {detailTest.isDemo ? <Tag color="cyan">Demo / Practice</Tag> : null}
               <p className="m-0 mt-1 text-sm text-slate-500">{detailTest.description || "No description"}</p>
               <p className="m-0 mt-1 text-xs text-slate-500">
                 Course: {detailTest.course?.courseName || "N/A"} · Topic: {detailTest.topic || "N/A"}
@@ -3003,9 +3118,10 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
         <Card
           title="Student Test Completion"
           extra={
-            canPublishTest ? (
+            canPublishTest && !detailTest.isDemo ? (
               <Space>
-                {detailTest.settings?.resultVisibility === "after_publish" &&
+                {!detailTest.isDemo &&
+                detailTest.settings?.resultVisibility === "after_publish" &&
                 !detailTest.resultsPublished &&
                 detailTest.schedule?.endAt &&
                 !dayjs(detailTest.schedule.endAt).isAfter(dayjs()) ? (
@@ -3025,9 +3141,11 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
                 >
                   Download Results PDF
                 </Button>
-                <Button size="small" onClick={() => openReassignTest(detailTest)}>
-                  Reassign Test
-                </Button>
+                {!detailTest.isDemo ? (
+                  <Button size="small" onClick={() => openReassignTest(detailTest)}>
+                    Reassign Test
+                  </Button>
+                ) : null}
               </Space>
             ) : (
               <Button
@@ -3349,7 +3467,10 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
       key: "test",
       render: (_, test) => (
         <div>
-          <div className="font-ArialBold text-primary">{test.title}</div>
+          <div className="flex items-center gap-2 font-ArialBold text-primary">
+            {test.title}
+            {test.isDemo ? <Tag color="cyan">Demo / Practice</Tag> : null}
+          </div>
           <div className="text-xs text-slate-500">
             {(test.courses || [test.course])
               .map((course) => course?.courseName)
@@ -3362,7 +3483,7 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
     { title: "Status", dataIndex: "status", render: (value) => <Tag color={statusColors[value]}>{value}</Tag> },
     { title: "Marks", dataIndex: "totalMarks" },
     { title: "Students", dataIndex: "studentCount", render: (value) => value || 0 },
-    { title: "Start", render: (_, test) => test.schedule?.startAt ? dayjs(test.schedule.startAt).format("DD MMM YYYY, hh:mm A") : "Not set" },
+    { title: "Start", render: (_, test) => test.isDemo ? "Lifetime access" : test.schedule?.startAt ? dayjs(test.schedule.startAt).format("DD MMM YYYY, hh:mm A") : "Not set" },
     { title: "Time Left", render: (_, test) => renderTimer(test) },
     {
       title: "Actions",
@@ -3372,7 +3493,7 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
           <Button size="small" icon={<DownloadOutlined />} onClick={() => downloadTestPaperPdf(test)}>
             PDF
           </Button>
-          {canUpdateTest && !["live", "completed"].includes(test.status) ? (
+          {canUpdateTest && (test.isDemo || !["live", "completed"].includes(test.status)) ? (
             <Button
               size="small"
               icon={<EditOutlined />}
@@ -3382,7 +3503,16 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
             </Button>
           ) : null}
           {canCreateTest ? <Button size="small" icon={<CopyOutlined />} onClick={async () => { await duplicateTest(test._id); message.success("Test duplicated"); loadData(); }} /> : null}
-          {canPublishTest && test.status === "draft" ? <Button size="small" icon={<SendOutlined />} onClick={async () => { await publishTest(test._id); message.success("Test published"); loadData(); }} /> : null}
+          {canPublishTest && test.status === "draft" ? (
+            <Button
+              size="small"
+              icon={<SendOutlined />}
+              onClick={() => {
+                setQuickPublishTest(test);
+                setPublishModeModalOpen(true);
+              }}
+            />
+          ) : null}
           {canPublishTest && test.status === "live" ? (
             <Button
               size="small"
@@ -3392,7 +3522,7 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
               {test.schedule?.isPaused ? "Continue" : "Pause"}
             </Button>
           ) : null}
-          {canPublishTest && ["completed", "live", "scheduled"].includes(test.status) ? (
+          {canPublishTest && !test.isDemo && ["completed", "live", "scheduled"].includes(test.status) ? (
             <Button size="small" onClick={() => openReassignTest(test)}>
               Reassign Test
             </Button>
@@ -3443,7 +3573,10 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
           <Tabs
             activeKey={filters.status}
             onChange={(status) => setFilters((prev) => ({ ...prev, status }))}
-            items={["all", "draft", "scheduled", "live", "completed"].map((status) => ({ key: status, label: status.toUpperCase() }))}
+            items={["all", "draft", "scheduled", "live", "completed", "demo"].map((status) => ({
+              key: status,
+              label: status === "demo" ? "DEMO TESTS" : status.toUpperCase(),
+            }))}
           />
           <Input.Search className="md:w-[360px]" allowClear placeholder="Search tests..." value={filters.search} onChange={(e) => setFilters((prev) => ({ ...prev, search: e.target.value }))} />
         </div>
@@ -3469,11 +3602,17 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
             </span>
           </Card>
         ) : null}
-        {tests.length ? (
+        {filteredTests.length ? (
           <Table rowKey="_id" loading={loading} columns={columns} dataSource={filteredTests} scroll={{ x: "max-content" }} />
         ) : (
           <Empty
-            description="No tests created yet"
+            description={
+              filters.status === "demo"
+                ? "No demo / practice tests found"
+                : tests.length
+                  ? "No tests found in this tab"
+                  : "No tests created yet"
+            }
             className="py-8"
           >
             {canCreateTest ? (
@@ -3495,7 +3634,15 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
           <Button key="back" disabled={currentStep === 0} onClick={() => setCurrentStep((prev) => prev - 1)}>Back</Button>,
           currentStep < stepItems.length - 1 ? <Button key="next" type="primary" onClick={handleNextStep}>Next</Button> : null,
           <Button key="draft" icon={<SaveOutlined />} loading={saving} onClick={handleSaveDraft}>Save Draft</Button>,
-          <Button key="publish" type="primary" icon={<SendOutlined />} loading={saving} onClick={handlePublish}>Publish</Button>,
+          <Button
+            key="publish"
+            type="primary"
+            icon={<SendOutlined />}
+            loading={saving}
+            onClick={() => setPublishModeModalOpen(true)}
+          >
+            Publish
+          </Button>,
         ]}
       >
         <Steps current={currentStep} items={stepItems} onChange={handleStepChange} className="mb-6" />
@@ -3503,6 +3650,7 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
           {renderCurrentStep()}
         </Form>
       </Modal>
+      {renderPublishModeModal()}
 
       <Modal title="Test Details" open={Boolean(detailTest)} onCancel={() => setDetailTest(null)} footer={null} width={820}>
         {detailTest ? (
@@ -3530,7 +3678,7 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
             <Card
               title="Student Test Completion"
               extra={
-                canPublishTest ? (
+                canPublishTest && !detailTest.isDemo ? (
                   <Button size="small" onClick={() => openReassignTest(detailTest)}>
                     Reassign Test
                   </Button>

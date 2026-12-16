@@ -81,9 +81,9 @@ export const updateTest = async (id, payload) => {
   }
 };
 
-export const publishTest = async (id) => {
+export const publishTest = async (id, payload = {}) => {
   try {
-    const response = await api.post(`/test-studio/tests/${id}/publish`);
+    const response = await api.post(`/test-studio/tests/${id}/publish`, payload);
     return response.data;
   } catch (error) {
     throw error.response?.data || { message: "Something went wrong" };
