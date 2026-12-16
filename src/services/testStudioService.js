@@ -269,6 +269,15 @@ export const startMyStudentTest = async (id) => {
   }
 };
 
+export const saveMyStudentTestAnswer = async (id, payload) => {
+  try {
+    const response = await api.post(`/test-studio/student/tests/${id}/answer`, payload);
+    return response.data;
+  } catch (error) {
+    throw error.response?.data || { message: "Something went wrong" };
+  }
+};
+
 export const submitMyStudentTest = async (id, payload) => {
   try {
     const response = await api.post(`/test-studio/student/tests/${id}/submit`, payload);

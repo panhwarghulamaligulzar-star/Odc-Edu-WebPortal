@@ -24,6 +24,7 @@ import {
   resumeTestTimer,
   saveTest,
   startMyStudentTest,
+  saveMyStudentTestAnswer,
   submitMyStudentTest,
   updateTeacherPaperHeader,
   updateTest,
@@ -48,6 +49,7 @@ router.use(authMiddleware);
 router.get("/student/tests", requireAuth, getMyStudentTests);
 router.get("/student/tests/:id/review", requireAuth, getMyStudentTestReview);
 router.post("/student/tests/:id/start", requireAuth, startMyStudentTest);
+router.post("/student/tests/:id/answer", requireAuth, saveMyStudentTestAnswer);
 router.post("/student/tests/:id/submit", requireAuth, submitMyStudentTest);
 
 router.get("/options", authorize("test_studio", "view"), getTeacherTestStudioOptions);

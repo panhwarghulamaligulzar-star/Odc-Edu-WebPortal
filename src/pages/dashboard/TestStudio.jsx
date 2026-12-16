@@ -296,23 +296,18 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
     [detailFilters.batchIds, rankedDetailAttempts],
   );
   const positionGroups = useMemo(
-    () =>
-      detailTest?.status === "completed"
-        ? groupAttemptsByScore(rankedPositionHolderAttempts).slice(0, 3)
-        : [],
-    [detailTest?.status, rankedPositionHolderAttempts],
+    () => groupAttemptsByScore(rankedPositionHolderAttempts).slice(0, 3),
+    [rankedPositionHolderAttempts],
   );
   const positionByAttemptId = useMemo(
     () =>
-      detailTest?.status === "completed"
-        ? new Map(
-            groupAttemptsByScore(rankedPositionHolderAttempts).flatMap(
-              (group, index) =>
-                group.attempts.map((attempt) => [String(attempt._id), index + 1]),
-            ),
-          )
-        : new Map(),
-    [detailTest?.status, rankedPositionHolderAttempts],
+      new Map(
+        groupAttemptsByScore(rankedPositionHolderAttempts).flatMap(
+          (group, index) =>
+            group.attempts.map((attempt) => [String(attempt._id), index + 1]),
+        ),
+      ),
+    [rankedPositionHolderAttempts],
   );
   const detailPerformanceSummary = useMemo(() => {
     const answerTotals = submittedDetailAttempts.reduce(
@@ -2514,7 +2509,13 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
       <Form.Item name={["settings", "resultVisibility"]} label="Result Visibility">
         <Select options={[{ label: "Immediately", value: "immediate" }, { label: "After Teacher Publishes", value: "after_publish" }, { label: "Never", value: "never" }]} />
       </Form.Item>
-      <Form.Item name={["settings", "attemptsAllowed"]} label="Attempts Allowed"><InputNumber min={1} className="w-full" /></Form.Item>
+      <Form.Item
+        name={["settings", "attemptsAllowed"]}
+        label="Attempts Allowed"
+        extra="Students may also change each selected answer this many times during an attempt."
+      >
+        <InputNumber min={1} className="w-full" />
+      </Form.Item>
       <Form.Item name={["settings", "allowReview"]} label="Allow Answer Review" valuePropName="checked"><Switch /></Form.Item>
       <Form.Item name={["settings", "layout"]} label="Question Layout">
         <Select options={[{ label: "All questions on one page", value: "all_questions" }, { label: "One question at a time", value: "one_by_one" }]} />
@@ -3214,11 +3215,14 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
               {
                 title: "Status",
                 dataIndex: "status",
-                render: (value) => {
+                render: (value, attempt) => {
                   const submitted = ["submitted", "auto_submitted", "graded"].includes(value);
-                  if (submitted) return <Tag color="green">Submitted</Tag>;
-                  if (value === "in_progress") return <Tag color="blue">In Progress</Tag>;
-                  return <Tag color="orange">Pending</Tag>;
+                  return (
+                    <Space size={4} wrap>
+                      {submitted ? <Tag color="green">Submitted</Tag> : value === "in_progress" ? <Tag color="blue">In Progress</Tag> : <Tag color="orange">Pending</Tag>}
+                      {attempt.reassignCount > 0 && !submitted ? <Tag color="purple">Reattempt Assigned</Tag> : null}
+                    </Space>
+                  );
                 },
               },
               { title: "Score", render: (_, attempt) => `${attempt.score || 0} (${attempt.percentage || 0}%)` },
@@ -3274,8 +3278,8 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
       <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
         Choose batches, then optionally choose specific students. Leaving students
         empty includes every active student in the selected batches. Reassigned
-        students can take the test again; their previous attempt is replaced by
-        the new result.
+        students can take the test again. Their row remains with the same test,
+        and a Reattempt Assigned status is shown for the reassigned student.
       </div>
       <Form form={reassignForm} layout="vertical">
         <Form.Item
@@ -3553,9 +3557,14 @@ const TestStudio = ({ setupMode = false, detailMode = false }) => {
                   {
                     title: "Status",
                     dataIndex: "status",
-                    render: (value) => {
+                    render: (value, attempt) => {
                       const submitted = ["submitted", "auto_submitted", "graded"].includes(value);
-                      return <Tag color={submitted ? "green" : value === "in_progress" ? "blue" : "orange"}>{value}</Tag>;
+                      return (
+                        <Space size={4} wrap>
+                          <Tag color={submitted ? "green" : value === "in_progress" ? "blue" : "orange"}>{value}</Tag>
+                          {attempt.reassignCount > 0 && !submitted ? <Tag color="purple">Reattempt Assigned</Tag> : null}
+                        </Space>
+                      );
                     },
                   },
                   { title: "Score", render: (_, attempt) => `${attempt.score || 0} (${attempt.percentage || 0}%)` },

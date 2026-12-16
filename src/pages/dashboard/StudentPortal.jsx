@@ -45,6 +45,7 @@ import { getAdminInformation, updateAdminInfo } from "../../services/adminServic
 import {
   getMyStudentTests,
   getMyStudentTestReview,
+  saveMyStudentTestAnswer,
   startMyStudentTest,
   submitMyStudentTest,
 } from "../../services/testStudioService";
@@ -76,12 +77,21 @@ const StudentPortal = () => {
   const [answers, setAnswers] = useState({});
   const [securityWarningCount, setSecurityWarningCount] = useState(0);
   const [submittingTest, setSubmittingTest] = useState(false);
+  const [attemptLimitModalOpen, setAttemptLimitModalOpen] = useState(false);
+  const [attemptLimitMessage, setAttemptLimitMessage] = useState("");
+  const [answerChangeLimitModalOpen, setAnswerChangeLimitModalOpen] = useState(false);
+  const [answerChangeLimitMessage, setAnswerChangeLimitMessage] = useState("");
   const [nowTick, setNowTick] = useState(dayjs());
   const [resultCelebration, setResultCelebration] = useState(null);
   const [resultModalOpen, setResultModalOpen] = useState(false);
   const [resultSecondsRemaining, setResultSecondsRemaining] = useState(0);
   const [celebrationReplay, setCelebrationReplay] = useState(0);
   const activePaperRef = useRef(null);
+  const answersRef = useRef({});
+  const choiceChangesRef = useRef({});
+  const choiceAnsweredRef = useRef({});
+  const pendingChoiceChangesRef = useRef({});
+  const pendingChoiceSavePromisesRef = useRef({});
   const submitTestRef = useRef(null);
   const securityWarningCountRef = useRef(0);
   const autoSubmitTriggeredRef = useRef(false);
@@ -272,6 +282,19 @@ const StudentPortal = () => {
         },
         {},
       );
+      answersRef.current = restoredAnswers;
+      const savedChoiceAnswers = response.data?.attempt?.answers || [];
+      choiceChangesRef.current = Object.fromEntries(
+        savedChoiceAnswers.map((answer) => [
+          String(answer.questionId),
+          Number(answer.choiceChanges || 0),
+        ]),
+      );
+      choiceAnsweredRef.current = Object.fromEntries(
+        savedChoiceAnswers.map((answer) => [String(answer.questionId), true]),
+      );
+      pendingChoiceChangesRef.current = {};
+      pendingChoiceSavePromisesRef.current = {};
       setActivePaper(paper);
       setAnswers(restoredAnswers);
       setActiveQuestionIndex(0);
@@ -281,7 +304,13 @@ const StudentPortal = () => {
           console.error("Could not exit full-screen after test start failed", fullscreenError);
         });
       }
-      message.error(error.message || "Failed to start test");
+      const errorMessage = error.message || "Failed to start test";
+      if (/all attempts allowed|attempts allowed|try again/i.test(errorMessage)) {
+        setAttemptLimitMessage(errorMessage);
+        setAttemptLimitModalOpen(true);
+      } else {
+        message.error(errorMessage);
+      }
     }
   };
 
@@ -290,23 +319,30 @@ const StudentPortal = () => {
     submissionInProgressRef.current = true;
     setSubmittingTest(true);
     try {
+      await Promise.all(Object.values(pendingChoiceSavePromisesRef.current));
+      const finalAnswers = { ...answers };
+      (activePaper.questions || []).forEach((question) => {
+        if (["mcq_single", "mcq_multiple", "true_false"].includes(question.questionType)) {
+          finalAnswers[question._id] = answersRef.current[question._id];
+        }
+      });
       const payload = {
         autoSubmitted: auto,
         answers: (activePaper.questions || []).map((question) => ({
           questionId: question._id,
-          selectedOptions: Array.isArray(answers[question._id])
-            ? answers[question._id]
-            : answers[question._id]
-              ? [answers[question._id]]
+          selectedOptions: Array.isArray(finalAnswers[question._id])
+            ? finalAnswers[question._id]
+            : finalAnswers[question._id]
+              ? [finalAnswers[question._id]]
               : [],
-          textAnswer: typeof answers[question._id] === "string" ? answers[question._id] : "",
+          textAnswer: typeof finalAnswers[question._id] === "string" ? finalAnswers[question._id] : "",
         })),
       };
       const response = await submitMyStudentTest(activePaper._id, payload);
       const result = response.data || {};
       const reviewQuestions = activePaper.settings?.allowReview
         ? (activePaper.questions || []).map((question, index) => {
-            const answer = answers[question._id];
+            const answer = finalAnswers[question._id];
             const selectedOptions = Array.isArray(answer) ? answer : answer ? [answer] : [];
             const answerText = typeof answer === "string" &&
               !question.options?.some((option) => option._id === answer)
@@ -335,6 +371,11 @@ const StudentPortal = () => {
         reviewQuestions,
       });
       setActivePaper(null);
+      answersRef.current = {};
+      choiceChangesRef.current = {};
+      choiceAnsweredRef.current = {};
+      pendingChoiceChangesRef.current = {};
+      pendingChoiceSavePromisesRef.current = {};
       setAnswers({});
       setActiveQuestionIndex(0);
       activePaperRef.current = null;
@@ -380,6 +421,62 @@ const StudentPortal = () => {
       submitTestRef.current?.(true, "security");
     }
   }, []);
+
+  const handleChoiceAnswerChange = (questionId, nextAnswer) => {
+    const previousAnswer = answersRef.current[questionId];
+    const normalizedNext = Array.isArray(nextAnswer) ? [...nextAnswer] : nextAnswer;
+    const answersMatch = Array.isArray(previousAnswer) && Array.isArray(normalizedNext)
+      ? previousAnswer.length === normalizedNext.length &&
+        previousAnswer.every((value) => normalizedNext.includes(value))
+      : previousAnswer === normalizedNext;
+    if (answersMatch) return;
+
+    if (pendingChoiceChangesRef.current[questionId]) {
+      message.info("Please wait for your answer to save before changing it again.");
+      return;
+    }
+
+    const hasAnswered = Boolean(choiceAnsweredRef.current[questionId]);
+    const allowedChanges = Math.max(1, Number(activePaper?.settings?.attemptsAllowed || 1));
+    const changesUsed = Number(choiceChangesRef.current[questionId] || 0);
+    if (hasAnswered && changesUsed >= allowedChanges) {
+      setAnswerChangeLimitMessage(
+        `You have used all ${allowedChanges} allowed answer changes for this question. Your current answer has been kept.`,
+      );
+      setAnswerChangeLimitModalOpen(true);
+      return;
+    }
+
+    pendingChoiceChangesRef.current[questionId] = true;
+    const savePromise = saveMyStudentTestAnswer(activePaper._id, {
+      questionId,
+      selectedOptions: Array.isArray(normalizedNext)
+        ? normalizedNext
+        : normalizedNext
+          ? [normalizedNext]
+          : [],
+    })
+      .then((response) => {
+        const savedAnswer = response.data || {};
+        choiceChangesRef.current[questionId] = Number(savedAnswer.choiceChanges || 0);
+        choiceAnsweredRef.current[questionId] = true;
+        answersRef.current = { ...answersRef.current, [questionId]: normalizedNext };
+        setAnswers(answersRef.current);
+      })
+      .catch((error) => {
+        if (/allowed answer changes/i.test(error.message || "")) {
+          setAnswerChangeLimitMessage(error.message);
+          setAnswerChangeLimitModalOpen(true);
+        } else {
+          message.error(error.message || "Failed to save your answer");
+        }
+      })
+      .finally(() => {
+        pendingChoiceChangesRef.current[questionId] = false;
+        delete pendingChoiceSavePromisesRef.current[questionId];
+      });
+    pendingChoiceSavePromisesRef.current[questionId] = savePromise;
+  };
 
   useEffect(() => {
     if (!activePaper) return undefined;
@@ -728,7 +825,7 @@ const StudentPortal = () => {
       return (
         <Radio.Group
           value={answers[question._id]}
-          onChange={(event) => setAnswers((prev) => ({ ...prev, [question._id]: event.target.value }))}
+          onChange={(event) => handleChoiceAnswerChange(question._id, event.target.value)}
           className="flex flex-col gap-2"
         >
           {(question.options || []).map((option) => (
@@ -742,7 +839,7 @@ const StudentPortal = () => {
       return (
         <Checkbox.Group
           value={answers[question._id] || []}
-          onChange={(values) => setAnswers((prev) => ({ ...prev, [question._id]: values }))}
+          onChange={(values) => handleChoiceAnswerChange(question._id, values)}
           className="flex flex-col gap-2"
         >
           {(question.options || []).map((option) => (
@@ -782,6 +879,10 @@ const StudentPortal = () => {
                   Attempt {activePaper.attemptsUsed || 1} of {activePaper.attemptsAllowed}
                 </p>
               ) : null}
+              <p className="mt-1 text-xs text-slate-500">
+                You can change each selected answer up to {activePaper.attemptsAllowed || 1}{" "}
+                {Number(activePaper.attemptsAllowed || 1) === 1 ? "time" : "times"}.
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {activePaper.settings?.antiCheating?.maxWarnings > 0 ? (
@@ -1466,6 +1567,61 @@ const StudentPortal = () => {
             </div>
           </div>
         ) : null}
+      </Modal>
+
+      <Modal
+        open={attemptLimitModalOpen}
+        centered
+        title="Attempt limit reached"
+        onCancel={() => setAttemptLimitModalOpen(false)}
+        footer={[
+          <Button
+            key="close"
+            type="primary"
+            className="!bg-primary !border-primary"
+            onClick={() => setAttemptLimitModalOpen(false)}
+          >
+            OK
+          </Button>,
+        ]}
+      >
+        <div className="py-2 text-center">
+          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-orange-100 text-2xl text-orange-600">
+            !
+          </div>
+          <p className="mb-0 text-base font-semibold text-slate-800">
+            {attemptLimitMessage || "You have used all attempts allowed for this test."}
+          </p>
+          <p className="mt-2 mb-0 text-sm text-slate-500">
+            Please wait for your teacher to reassign the test if you need another attempt.
+          </p>
+        </div>
+      </Modal>
+
+      <Modal
+        open={answerChangeLimitModalOpen}
+        centered
+        title="Answer change limit reached"
+        onCancel={() => setAnswerChangeLimitModalOpen(false)}
+        footer={[
+          <Button
+            key="close"
+            type="primary"
+            className="!bg-primary !border-primary"
+            onClick={() => setAnswerChangeLimitModalOpen(false)}
+          >
+            OK
+          </Button>,
+        ]}
+      >
+        <div className="py-2 text-center">
+          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-orange-100 text-2xl text-orange-600">
+            !
+          </div>
+          <p className="mb-0 text-base font-semibold text-slate-800">
+            {answerChangeLimitMessage}
+          </p>
+        </div>
       </Modal>
 
       <Modal

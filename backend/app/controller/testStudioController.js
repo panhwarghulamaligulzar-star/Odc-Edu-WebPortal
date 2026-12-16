@@ -811,6 +811,92 @@ export const startMyStudentTest = async (req, res) => {
   }
 };
 
+export const saveMyStudentTestAnswer = async (req, res) => {
+  try {
+    const studentUser = await getStudentPortalUser(req);
+    const studentId = String(studentUser.student);
+    const batchIds = await getStudentBatchIds(studentId);
+    const test = await Test.findOne({
+      _id: req.params.id,
+      isDeleted: false,
+      "assignedBatches.batch": { $in: batchIds },
+      "excludedStudents.student": { $ne: studentId },
+      ...getStudentTestAccessFilter(studentId),
+    });
+    if (!test) return res.status(404).json({ success: false, message: "Test not found." });
+
+    const attempt = await TestAttempt.findOne({
+      test: test._id,
+      student: studentId,
+      status: "in_progress",
+    });
+    if (!attempt) {
+      return res.status(400).json({ success: false, message: "Start the test before saving answers." });
+    }
+    if (attempt.expiresAt && new Date(attempt.expiresAt) <= new Date()) {
+      return res.status(400).json({ success: false, message: "Your test duration has ended." });
+    }
+
+    const questionId = String(req.body?.questionId || "");
+    const question = (test.questions || []).find(
+      (item) => String(item._id) === questionId,
+    );
+    if (!question || !["mcq_single", "mcq_multiple", "true_false"].includes(question.questionType)) {
+      return res.status(400).json({ success: false, message: "Select a valid choice question." });
+    }
+
+    const selectedOptions = [...new Set(normalizeArray(req.body?.selectedOptions).map(String))];
+    if (question.questionType !== "mcq_multiple" && selectedOptions.length > 1) {
+      return res.status(400).json({ success: false, message: "Select only one option for this question." });
+    }
+    const validOptionIds = new Set((question.options || []).map((option) => String(option._id)));
+    if (selectedOptions.some((optionId) => !validOptionIds.has(optionId))) {
+      return res.status(400).json({ success: false, message: "One or more selected options are invalid." });
+    }
+
+    const existingAnswer = attempt.answers.find(
+      (answer) => String(answer.questionId) === questionId,
+    );
+    const previousOptions = (existingAnswer?.selectedOptions || []).map(String).sort();
+    const nextOptions = [...selectedOptions].sort();
+    const hasChanged =
+      previousOptions.length !== nextOptions.length ||
+      previousOptions.some((optionId, index) => optionId !== nextOptions[index]);
+    let choiceChanges = Number(existingAnswer?.choiceChanges || 0);
+    if (existingAnswer && hasChanged) {
+      const allowedChanges = Math.max(1, Number(test.settings?.attemptsAllowed || 1));
+      if (choiceChanges >= allowedChanges) {
+        return res.status(400).json({
+          success: false,
+          message: `You have used all ${allowedChanges} allowed answer changes for this question. Your current answer has been kept.`,
+        });
+      }
+      choiceChanges += 1;
+    }
+
+    if (existingAnswer) {
+      existingAnswer.selectedOptions = selectedOptions;
+      existingAnswer.choiceChanges = choiceChanges;
+      existingAnswer.savedAt = new Date();
+    } else {
+      attempt.answers.push({
+        questionId,
+        selectedOptions,
+        textAnswer: "",
+        choiceChanges: 0,
+      });
+    }
+    await attempt.save();
+
+    res.status(200).json({
+      success: true,
+      data: { questionId, selectedOptions, choiceChanges },
+    });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ success: false, message: error.message });
+  }
+};
+
 export const submitMyStudentTest = async (req, res) => {
   try {
     const studentUser = await getStudentPortalUser(req);
@@ -837,7 +923,25 @@ export const submitMyStudentTest = async (req, res) => {
     }
 
     const endAt = attempt.expiresAt ? new Date(attempt.expiresAt) : null;
-    const grading = gradeTestAttempt(test.toObject(), req.body.answers || []);
+    const savedAnswersByQuestion = new Map(
+      attempt.answers.map((answer) => [String(answer.questionId), answer]),
+    );
+    const submittedAnswers = Array.isArray(req.body?.answers) ? req.body.answers : [];
+    const answersToGrade = submittedAnswers.map((answer) => {
+      const question = (test.questions || []).find(
+        (item) => String(item._id) === String(answer.questionId),
+      );
+      if (!["mcq_single", "mcq_multiple", "true_false"].includes(question?.questionType)) {
+        return answer;
+      }
+      const savedAnswer = savedAnswersByQuestion.get(String(answer.questionId));
+      return {
+        ...answer,
+        selectedOptions: savedAnswer?.selectedOptions || [],
+        textAnswer: "",
+      };
+    });
+    const grading = gradeTestAttempt(test.toObject(), answersToGrade);
     attempt.answers = grading.answers;
     attempt.score = grading.score;
     attempt.percentage = grading.percentage;
@@ -1025,6 +1129,8 @@ export const getTestAttempts = async (req, res) => {
         submittedAt: attempt.submittedAt,
         score: attempt.score,
         percentage: attempt.percentage,
+        reassignedAt: attempt.reassignedAt || null,
+        reassignCount: Number(attempt.reassignCount || 0),
         passed: ["submitted", "auto_submitted", "graded"].includes(attempt.status) &&
           Number(attempt.score || 0) >= Number(test.passingMarks || 0),
         answers: attempt.answers,
@@ -1228,6 +1334,7 @@ export const reassignRemainingStudents = async (req, res) => {
     }
 
     const before = test.toObject();
+    const reassignedAt = new Date();
     await TestAttempt.bulkWrite(
       targetStudentIds.map((studentId) => ({
         updateOne: {
@@ -1244,18 +1351,22 @@ export const reassignRemainingStudents = async (req, res) => {
               score: 0,
               percentage: 0,
               passed: false,
+              reassignedAt,
               lastAutosaveAt: null,
             },
+            $inc: { reassignCount: 1 },
           },
+          upsert: true,
         },
       })),
     );
 
-    test.assignedBatches = validatedBatches.map((batch) => ({
-      batch: String(batch._id),
-      course: String(batch.course),
-    }));
-    test.allowedStudents = targetStudentIds;
+    const existingAllowedStudents = (test.allowedStudents || []).map(String).filter(Boolean);
+    if (existingAllowedStudents.length) {
+      test.allowedStudents = [
+        ...new Set([...existingAllowedStudents, ...targetStudentIds]),
+      ];
+    }
     test.schedule.startAt = nextStart;
     test.schedule.endAt = nextEnd;
     test.schedule.durationMinutes = Number(durationMinutes || test.schedule.durationMinutes || 60);
